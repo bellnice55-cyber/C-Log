@@ -1814,7 +1814,7 @@
   }
 
   function exportJsonBackup() {
-    const blob = new Blob([JSON.stringify({ exportedAt: formatNow(), app: "C-Log", studentId: "202402567", ...state }, null, 2)], { type: "application/json;charset=utf-8" });
+    const blob = new Blob([JSON.stringify({ exportedAt: formatNow(), app: "C-Log", ...state }, null, 2)], { type: "application/json;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url; a.download = "c-log-backup.json";
