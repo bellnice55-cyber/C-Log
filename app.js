@@ -334,7 +334,7 @@
   let state = null;
 
   const ui = {
-    route: "intro",
+    route: "start",
     selectedNodeId: null,
     simForm: { title: "", proposer: "팀원", rawText: "", engineMode: "rule", error: "" },
     simDraft: null,
@@ -860,9 +860,10 @@
   }
 
   // --------------------------------------------------------------------------
-  // Router (4 Clean Pages)
+  // Router (Start Screen + 4 Workspace Pages)
   // --------------------------------------------------------------------------
   const ROUTES = {
+    start: { title: "시작 화면", isStartScreen: true },
     intro: { title: "시작 안내", render: renderIntroView },
     project: { title: "프로젝트 설정 · 지도", render: renderProjectView },
     simulate: { title: "새 기능 검토", render: renderSimulateView },
@@ -870,12 +871,12 @@
   };
 
   function getRouteFromHash() {
-    const raw = (window.location.hash || "#intro").replace(/^#/, "").split("?")[0];
-    return ROUTES[raw] ? raw : "intro";
+    const raw = (window.location.hash || "#start").replace(/^#/, "").split("?")[0];
+    return ROUTES[raw] ? raw : "start";
   }
 
   function navigate(route) {
-    if (!ROUTES[route]) route = "intro";
+    if (!ROUTES[route]) route = "start";
     ui.route = route;
     if (window.location.hash !== `#${route}`) window.location.hash = `#${route}`;
     else renderApp();
@@ -897,6 +898,19 @@
 
   function renderApp() {
     ui.route = getRouteFromHash();
+    const startEl = document.getElementById("startScreen");
+    const shellEl = document.getElementById("appShell");
+
+    if (ui.route === "start") {
+      startEl?.classList.remove("hidden");
+      shellEl?.classList.add("hidden");
+      window.scrollTo(0, 0);
+      return;
+    }
+
+    startEl?.classList.add("hidden");
+    shellEl?.classList.remove("hidden");
+
     syncShell();
     updateStorageUI();
 
@@ -1926,8 +1940,8 @@
 
     window.addEventListener("hashchange", renderApp);
     const rawHash = (window.location.hash || "").replace(/^#/, "").split("?")[0];
-    if (!ROUTES[rawHash]) {
-      window.location.hash = "#intro";
+    if (rawHash && !ROUTES[rawHash]) {
+      window.location.hash = "#start";
     }
     renderApp();
   }

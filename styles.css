@@ -50,6 +50,190 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
 .hidden { display: none !important; }
 
 /* ==========================================================================
+   Dedicated Opening Start Screen (#start) & 4-Split Banner
+   ========================================================================== */
+
+.start-screen {
+  min-height: 100vh;
+  width: 100%;
+  background: var(--canvas);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 24px;
+}
+
+.start-inner {
+  width: 100%;
+  max-width: 1080px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.start-header {
+  background: var(--ink);
+  color: var(--white);
+  border-radius: var(--radius-lg);
+  padding: 28px 30px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.start-brand {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.start-mark {
+  width: 48px;
+  height: 48px;
+  border-radius: 10px;
+  background: var(--blue);
+  color: var(--white);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.start-title {
+  margin: 0;
+  font-size: 30px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+}
+
+.start-subtitle {
+  margin: 5px 0 0;
+  font-size: 14px;
+  color: #D1D5DB;
+  font-weight: 500;
+}
+
+/* 4분할 선택 배너 */
+.split-banner-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  background: var(--white);
+  border: 1.5px solid var(--ink);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+
+.split-panel {
+  padding: 28px 24px;
+  min-height: 290px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 20px;
+  background: var(--white);
+  color: var(--ink);
+  border-right: 1px solid var(--border-light);
+  transition: background 0.16s ease, color 0.16s ease;
+  cursor: pointer;
+}
+
+.split-panel:last-child {
+  border-right: none;
+}
+
+.split-panel:hover,
+.split-panel:focus-visible {
+  background: var(--blue);
+  color: var(--white);
+  outline: none;
+}
+
+.split-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.split-num {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--blue);
+  padding: 3px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--blue);
+}
+
+.split-panel:hover .split-num,
+.split-panel:focus-visible .split-num {
+  color: var(--white);
+  border-color: var(--white);
+}
+
+.split-icon {
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+}
+
+.split-panel:hover .split-icon,
+.split-panel:focus-visible .split-icon {
+  color: var(--white);
+}
+
+.split-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: auto;
+}
+
+.split-name {
+  font-size: 21px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+}
+
+.split-tag {
+  font-size: 13px;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.split-panel:hover .split-tag,
+.split-panel:focus-visible .split-tag {
+  color: #E5E7EB;
+}
+
+.split-go {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--blue);
+  padding-top: 12px;
+  border-top: 1px solid var(--border-light);
+}
+
+.split-panel:hover .split-go,
+.split-panel:focus-visible .split-go {
+  color: var(--white);
+  border-top-color: rgba(255, 255, 255, 0.28);
+}
+
+.start-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--muted);
+  padding: 0 4px;
+}
+
+/* ==========================================================================
    Shell & Sidebar
    ========================================================================== */
 
@@ -862,6 +1046,18 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
 }
 
 @media (max-width: 900px) {
+  .split-banner-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .split-panel {
+    min-height: 200px;
+    padding: 20px 18px;
+    border-bottom: 1px solid var(--border-light);
+  }
+  .split-panel:nth-child(2) { border-right: none; }
+  .split-panel:nth-child(3),
+  .split-panel:nth-child(4) { border-bottom: none; }
+
   .app-shell { flex-direction: column; }
 
   .sidebar {
@@ -903,6 +1099,13 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
 }
 
 @media (max-width: 560px) {
+  .start-screen { padding: 18px 14px; }
+  .start-header { padding: 20px 18px; }
+  .start-title { font-size: 24px; }
+  .split-panel { min-height: 165px; padding: 16px 14px; gap: 12px; }
+  .split-name { font-size: 17px; }
+  .split-tag { font-size: 11.5px; }
+
   .form-row-2 { grid-template-columns: 1fr; }
   .card, .guide-card, .decision-row-card { padding: 14px; }
   .intro-hero { padding: 18px 16px; }
