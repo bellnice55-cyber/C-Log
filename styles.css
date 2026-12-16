@@ -443,6 +443,67 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
 
 .topbar-right { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 
+.step-strip {
+  background: var(--white);
+  border-bottom: 1px solid var(--border-light);
+  padding: 7px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.step-strip-track {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.step-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--white);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
+  transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+
+.step-pill:hover {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.step-pill.done {
+  border-color: var(--teal);
+  background: var(--white);
+  color: var(--teal);
+}
+
+.step-pill.active {
+  border-color: var(--blue);
+  background: var(--blue);
+  color: var(--white);
+}
+
+.step-num { font-weight: 800; line-height: 1; }
+.step-arrow { color: var(--border); font-size: 12px; font-weight: 700; }
+
+.step-next { font-size: 12px; }
+.step-next-link {
+  color: var(--blue);
+  font-weight: 700;
+  text-decoration: none;
+}
+.step-next-link:hover { text-decoration: underline; }
+
 .content {
   width: 100%;
   max-width: 1100px;
@@ -672,6 +733,173 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
 
 .project-pick-card:hover { border-color: var(--ink); }
 .project-pick-card.active { border-color: var(--blue); background: var(--canvas); }
+
+/* Planner Project Drawer (#intro) */
+.drawer-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.drawer-card {
+  background: var(--white);
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.drawer-card:hover { border-color: var(--ink); }
+.drawer-card.active { border-color: var(--blue); border-width: 2px; }
+
+.drawer-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.drawer-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--ink);
+  word-break: keep-all;
+}
+
+.drawer-goal {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+  word-break: keep-all;
+  line-height: 1.48;
+}
+
+.drawer-forbidden-line {
+  border: 1px solid var(--red);
+  border-left: 4px solid var(--red);
+  background: var(--white);
+  border-radius: 6px;
+  padding: 7px 9px;
+  font-size: 12px;
+  color: var(--ink);
+  word-break: keep-all;
+}
+
+.drawer-forbidden-tag {
+  font-weight: 800;
+  color: var(--red);
+  margin-right: 4px;
+}
+
+.drawer-pending-line {
+  background: var(--canvas);
+  border-radius: 6px;
+  padding: 7px 9px;
+  font-size: 12px;
+  color: var(--ink);
+  word-break: keep-all;
+}
+
+.drawer-foot {
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-light);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* High-Visibility Forbidden Spotlight & Pending Actions (#project) */
+.forbidden-spotlight {
+  background: var(--white);
+  border: 2px solid var(--red);
+  border-radius: var(--radius-lg);
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.forbidden-spotlight-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.forbidden-spotlight-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--red);
+}
+
+.forbidden-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.forbidden-item {
+  background: var(--canvas);
+  border-left: 4px solid var(--red);
+  border-radius: 6px;
+  padding: 9px 11px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+  word-break: keep-all;
+}
+
+.pending-spotlight {
+  background: var(--white);
+  border: 1.5px solid var(--blue);
+  border-radius: var(--radius-lg);
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pending-row {
+  background: var(--canvas);
+  border-radius: 8px;
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.pending-row-main { min-width: 0; flex: 1; }
+.pending-row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+
+.readme-upload-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.pm-details-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border-light);
+  flex-wrap: wrap;
+}
 
 /* ==========================================================================
    Project Map & Summary (#project)
@@ -1090,10 +1318,11 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
   }
 
   .topbar { position: static; padding: 10px 14px; }
+  .step-strip { padding: 7px 14px; }
   .content { padding: 14px 14px 30px; }
   .app-footer { padding: 12px 14px; }
 
-  .grid-2, .grid-3, .radar-stage, .lever-grid, .lens-grid {
+  .grid-2, .grid-3, .drawer-grid, .forbidden-grid, .radar-stage, .lever-grid, .lens-grid {
     grid-template-columns: 1fr;
   }
 }

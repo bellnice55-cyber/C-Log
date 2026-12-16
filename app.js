@@ -336,12 +336,14 @@
   const ui = {
     route: "start",
     selectedNodeId: null,
-    simForm: { title: "", proposer: "팀원", rawText: "", engineMode: "rule", error: "" },
+    simForm: { title: "", proposer: "", rawText: "", engineMode: "rule", error: "" },
     simDraft: null,
     simSubmitting: false,
     decisionsFilter: { status: "all", schema: "all", query: "" },
     editingDecisionId: null, // Explicitly tracks which decision card's edit drawer is open
     projectModalMode: "edit", // 'edit' | 'create'
+    pmMode: "quick", // 'quick' | 'readme' | 'manual'
+    pmDetailsOpen: false,
     modalContext: null
   };
 
@@ -441,6 +443,240 @@
   }
 
   // --------------------------------------------------------------------------
+  // Topic / README Scaffolder & Topic-Adaptive Sample Proposals
+  // --------------------------------------------------------------------------
+  function detectDomainProfile(text) {
+    const lower = String(text || "").toLowerCase();
+    if (["일정", "시간표", "예약", "캘린더", "할일", "투두", "회의", "알림"].some((k) => lower.includes(k))) return "schedule";
+    if (["커뮤니티", "매칭", "게시판", "리뷰", "모임", "팀원", "공유"].some((k) => lower.includes(k))) return "community";
+    if (["결제", "주문", "상점", "예매", "티켓", "장바구니", "구독", "커머스"].some((k) => lower.includes(k))) return "commerce";
+    if (["챗봇", "추천", "면접", "튜터", "첨삭", "질문", "요약", "ai", "llm"].some((k) => lower.includes(k))) return "chat_ai";
+    return "general";
+  }
+
+  function inferProjectDraftFromInput(name, stage, oneLiner) {
+    const cleanName = String(name || "").trim() || "새 프로젝트";
+    const cleanOne = String(oneLiner || "").trim();
+    const cleanStage = String(stage || "").trim() || "MVP 기획 · AI+DB";
+    const combined = `${cleanName} ${cleanStage} ${cleanOne}`;
+    const profile = detectDomainProfile(combined);
+
+    const templates = {
+      schedule: {
+        principles: [
+          "사용자가 직접 확인한 뒤에만 일정·할 일을 확정 저장",
+          "외부 캘린더·메신저 연동 전 수동 복사 흐름을 우선 검증"
+        ],
+        forbidden: [
+          "사용자 동의 없는 카톡·슬랙 알림 자동 발송 금지",
+          "기존 일정 테이블 외 중복 스케줄 테이블 남발 금지"
+        ],
+        dbSchemaText: "Users(id, name, role)\nSchedules(id, user_id, title, due_at, status)\nNotes(id, schedule_id, summary_json, created_at)",
+        aiSpec: "입력: { raw_note, schedules[] } → 출력 JSON: { items[], priority, reason }"
+      },
+      community: {
+        principles: [
+          "핵심 탐색·매칭 1개 사용자 흐름 완성도를 우선 검증",
+          "부가 태그·옵션은 기존 JSON 컬럼에 우선 수용"
+        ],
+        forbidden: [
+          "합의 없는 댓글·별점·다중 게시판 테이블 신설 금지",
+          "MVP 검증 전 외부 SNS·실명 연동 강제 금지"
+        ],
+        dbSchemaText: "Users(id, nickname, tags_json)\nPosts(id, user_id, title, body, status)\nMatches(id, post_id, target_id, state)",
+        aiSpec: "입력: { user_tags, post_body } → 출력 JSON: { match_score, reasons[] }"
+      },
+      commerce: {
+        principles: [
+          "주문·예매 상태 정합성을 깨는 임의 자동 변경 차단",
+          "MVP 단계에서는 핵심 단일 결제·예매 흐름만 유지"
+        ],
+        forbidden: [
+          "검증 전 복수 외부 결제·정산 테이블 동시 추가 금지",
+          "AI 추천 가격·할인율 자동 확정 적용 금지"
+        ],
+        dbSchemaText: "Users(id, name, email)\nCatalog(id, title, price, stock)\nOrders(id, user_id, item_id, status, created_at)",
+        aiSpec: "입력: { user_history, item } → 출력 JSON: { recommendation, reason }"
+      },
+      chat_ai: {
+        principles: [
+          "AI 응답마다 판단 근거·출처 문장을 함께 표시",
+          "기존 핵심 테이블 범위 안에서 프롬프트 단위로 먼저 검증"
+        ],
+        forbidden: [
+          "사용자 확인 없이 AI가 DB 데이터를 자동 덮어쓰기 금지",
+          "실시간 모델 재학습·RAG 인프라 조기 도입 금지"
+        ],
+        dbSchemaText: "Users(id, name, role)\nSessions(id, user_id, input_text, created_at)\nFeedbacks(id, session_id, output_json, confirmed)",
+        aiSpec: "입력: { context, user_input } → 출력 JSON: { answer, evidence[], confidence }"
+      },
+      general: {
+        principles: [
+          "핵심 목표에 직접 기여하는 최소 기능만 현 범위에 포함",
+          "기존 DB 스키마를 유지하며 JSON·화면 단위로 단계 확장"
+        ],
+        forbidden: [
+          "합의 없는 신규 테이블 다중 추가·관계 분리 금지",
+          "사용자 확인 없이 AI 결과를 DB에 자동 확정 저장 금지"
+        ],
+        dbSchemaText: "Users(id, name, role)\nCoreItems(id, user_id, title, meta_json, created_at)",
+        aiSpec: "입력: { query, context } → 출력 JSON: { result, reason }"
+      }
+    };
+
+    const base = templates[profile] || templates.general;
+    return {
+      name: cleanName,
+      stage: cleanStage,
+      goal: cleanOne || `${cleanName} 핵심 MVP 기능 정의 및 범위 관리`,
+      principles: [...base.principles],
+      forbidden: [...base.forbidden],
+      dbSchemaText: base.dbSchemaText,
+      aiSpec: base.aiSpec
+    };
+  }
+
+  function parseReadmeToDraft(rawMd, fallbackName, fallbackStage) {
+    const lines = String(rawMd || "").split(/\r?\n/);
+    let parsedName = String(fallbackName || "").trim();
+    let section = "";
+    const introLines = [];
+    const principles = [];
+    const forbidden = [];
+    const dbLines = [];
+    const aiLines = [];
+    let inCodeBlock = false;
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (line.startsWith("```")) { inCodeBlock = !inCodeBlock; continue; }
+      if (!line) continue;
+
+      if (line.startsWith("# ") && !parsedName) {
+        parsedName = line.replace(/^#\s+/, "").trim();
+        continue;
+      }
+      if (/^#{1,3}\s+/.test(line)) {
+        const h = line.replace(/^#{1,3}\s+/, "").toLowerCase();
+        if (/(금지|제외|주의|제한|don't|forbidden|constraint|non-goal)/.test(h)) section = "forbidden";
+        else if (/(원칙|규칙|핵심|기준|기능|principle|rule|feature)/.test(h)) section = "principles";
+        else if (/(db|테이블|스키마|erd|database|schema|model)/.test(h)) section = "db";
+        else if (/(ai|llm|gpt|gemini|프롬프트|입출력|모델|prompt)/.test(h)) section = "ai";
+        else if (/(목표|소개|개요|배경|overview|goal|about)/.test(h)) section = "goal";
+        else section = "";
+        continue;
+      }
+
+      const cleanBullet = line.replace(/^([-*•]|\d+\.)\s+/, "").trim();
+      const isTableDef = /^[A-Za-z0-9가-힣_\-]+\s*\([^)]+\)/.test(cleanBullet);
+      const isAiSpec = /^ai\s*[:：]|((입력|input).*(→|->).*(출력|output|json))/i.test(cleanBullet);
+      if (isTableDef && !isAiSpec) {
+        dbLines.push(cleanBullet);
+        continue;
+      }
+      if (section === "ai" || isAiSpec) {
+        aiLines.push(cleanBullet.replace(/^ai\s*[:：]\s*/i, ""));
+        continue;
+      }
+      if (section === "db" || (inCodeBlock && /(table|id,|created_at|\(.*\))/i.test(cleanBullet))) {
+        dbLines.push(cleanBullet);
+        continue;
+      }
+      if (section === "forbidden" || /(금지|절대|하지 않|제외)/.test(cleanBullet)) {
+        if (cleanBullet.length >= 4 && !forbidden.includes(cleanBullet)) forbidden.push(cleanBullet);
+        continue;
+      }
+      if (section === "principles" || /^([-*•]|\d+\.)\s+/.test(line)) {
+        if (cleanBullet.length >= 4 && !principles.includes(cleanBullet)) principles.push(cleanBullet);
+        continue;
+      }
+      if (section === "goal" || introLines.length < 2) {
+        introLines.push(cleanBullet);
+      }
+    }
+
+    const goalCandidate = introLines[0] || "";
+    const base = inferProjectDraftFromInput(parsedName || "새 프로젝트", fallbackStage, `${goalCandidate} ${rawMd.slice(0, 260)}`);
+
+    return {
+      name: parsedName || base.name,
+      stage: String(fallbackStage || "").trim() || base.stage,
+      goal: goalCandidate || base.goal,
+      principles: principles.length ? principles.slice(0, 4) : base.principles,
+      forbidden: forbidden.length ? forbidden.slice(0, 4) : base.forbidden,
+      dbSchemaText: dbLines.length ? dbLines.slice(0, 5).join("\n") : base.dbSchemaText,
+      aiSpec: aiLines.length ? aiLines.slice(0, 2).join(" / ") : base.aiSpec
+    };
+  }
+
+  function generateTopicQuickProposals(project) {
+    const tables = parseDbSchema(project.dbSchemaText);
+    const t0 = tables[0] ? tables[0].name : "CoreItems";
+    const profile = detectDomainProfile(`${project.name} ${project.goal} ${project.stage}`);
+    const firstForbidden = (project.forbidden && project.forbidden[0]) || "자동 확정 저장 금지";
+    const fLower = firstForbidden.toLowerCase();
+
+    const middleByProfile = {
+      schedule: {
+        label: "샘플 2 · 우선순위 태그 + AI 요약 근거",
+        title: "일정 우선순위 태그 필터 및 AI 근거 문장 추가",
+        proposer: "기획 팀원",
+        rawText: `${t0}에 우선순위 태그 필터를 넣고 AI 추천·요약 시 근거 문장을 함께 표시하자.`
+      },
+      community: {
+        label: "샘플 2 · 관심 태그 필터 + 매칭 이유",
+        title: "관심 태그 필터 및 AI 매칭 이유 한 줄 출력",
+        proposer: "프론트엔드 팀원",
+        rawText: `기존 ${t0} 데이터를 활용해 태그별 필터와 AI 매칭 근거 문장을 보여 주자.`
+      },
+      commerce: {
+        label: "샘플 2 · 조건 필터 + AI 추천 근거",
+        title: "조건별 필터링 및 AI 추천 사유 표시",
+        proposer: "기획 팀원",
+        rawText: `기존 ${t0} 컬럼 기반 필터를 넣고 AI 추천 결과에 사유 근거를 함께 노출하자.`
+      },
+      chat_ai: {
+        label: "샘플 2 · AI 근거 문장 + 난이도 태그",
+        title: "AI 응답에 근거 문장 강제 및 난이도 태그 추가",
+        proposer: "AI 팀원",
+        rawText: "AI 생성 결과마다 근거 문장을 함께 출력하고 응답 난이도·카테고리 태그를 붙이자."
+      }
+    };
+
+    const conflictSample = /(카톡|슬랙|발송|알림)/.test(fLower)
+      ? {
+          label: "샘플 3 · 카톡·슬랙 자동 발송 연동",
+          title: "결과 생성 즉시 카톡·슬랙 봇 자동 발송",
+          proposer: "백엔드 팀원",
+          rawText: "웹훅과 카톡 봇을 연결해 새 결과가 나오면 팀원·사용자에게 실시간 자동 발송하자."
+        }
+      : /(자동|덮어쓰기|확정)/.test(fLower)
+      ? {
+          label: "샘플 3 · AI 자동 확정·덮어쓰기 저장",
+          title: "AI 결과를 확인 없이 DB에 자동 확정 저장",
+          proposer: "AI 팀원",
+          rawText: "사용자 확인 단계 없이 AI가 기존 DB 데이터를 알아서 교체하고 바로 덮어쓰기 저장하자."
+        }
+      : {
+          label: "샘플 3 · 즐겨찾기 폴더 + 댓글 게시판",
+          title: "유저별 즐겨찾기 폴더 및 댓글·별점 게시판 신설",
+          proposer: "기획 팀원",
+          rawText: "사용자마다 폴더를 여러 개 만들고 댓글과 별점 게시판을 새 테이블로 추가하자."
+        };
+
+    return [
+      {
+        label: "샘플 1 · 기존 데이터 상태 배지·툴팁",
+        title: `${t0} 기존 컬럼 기반 상태 배지 및 안내 툴팁`,
+        proposer: "프론트엔드 팀원",
+        rawText: `이미 있는 ${t0} 컬럼만 사용해 화면 배지 색상 구분과 안내 툴팁 문구를 추가하자.`
+      },
+      middleByProfile[profile] || middleByProfile.chat_ai,
+      conflictSample
+    ];
+  }
+
+  // --------------------------------------------------------------------------
   // 4-Lens Simulation Engine
   // --------------------------------------------------------------------------
   function extractKeywords(text) {
@@ -470,8 +706,28 @@
     return matches[0] || null;
   }
 
+  function extractMeaningfulTerms(text) {
+    const stopwords = new Set([
+      "금지", "제외", "원칙", "유지", "기존", "추가", "기능", "사용자", "기반",
+      "없이", "없는", "있는", "신규", "다중", "단독", "조기", "도입", "임의", "복수",
+      "직접", "노출", "방식", "환경", "서비스", "화면", "합의", "안정", "표시",
+      "응답", "수정", "생성", "연결", "제공", "기록", "포함", "반영", "검토",
+      "기준", "목표", "프로젝트", "컬럼", "테이블", "데이터", "진행", "확인",
+      "저장", "변경", "처리", "우선", "단계", "적용", "관련", "항목", "전체",
+      "바로", "자동", "결과", "출력", "입력", "사용"
+    ]);
+    const tokens = String(text || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9가-힣\s]/g, " ")
+      .split(/\s+/)
+      .map((t) => t.replace(/(은|는|이|가|을|를|에|의|로|으로|와|과|도|만|한)$/, ""))
+      .filter((t) => t.length >= 2 && !stopwords.has(t));
+    return Array.from(new Set(tokens));
+  }
+
   function detectConflicts(rawCombined, project) {
     const lower = rawCombined.toLowerCase();
+    const propTerms = extractMeaningfulTerms(rawCombined);
     const conflicts = [];
     const rules = [
       { kws: ["폴더", "즐겨찾기", "게시판", "댓글", "별점", "시간표"], matchRule: ["테이블", "erd", "스키마"] },
@@ -479,23 +735,28 @@
       { kws: ["rag", "재학습", "벡터", "음성", "멀티모달", "실시간"], matchRule: ["rag", "재학습", "멀티모달", "지연", "실시간"] },
       { kws: ["카톡", "슬랙", "봇", "자동 발송", "캘린더"], matchRule: ["자동 발송", "외부", "동의"] }
     ];
+    const highRiskTerms = [
+      "결제", "크롤링", "외부", "로그인", "삭제", "광고", "음성", "알림", "발송",
+      "덮어쓰기", "재학습", "카톡", "슬랙", "캘린더", "게시판", "댓글", "별점", "지도", "정산"
+    ];
 
     (project.forbidden || []).forEach((line, idx) => {
       const l = line.toLowerCase();
-      for (const r of rules) {
-        if (r.kws.some((k) => lower.includes(k)) && r.matchRule.some((m) => l.includes(m))) {
-          conflicts.push({ type: "forbidden", idx, text: line });
-          break;
-        }
+      const patternHit = rules.some((r) => r.kws.some((k) => lower.includes(k)) && r.matchRule.some((m) => l.includes(m)));
+      const highRiskHit = highRiskTerms.some((k) => l.includes(k) && lower.includes(k));
+      const ruleTerms = extractMeaningfulTerms(line);
+      const termOverlap = ruleTerms.filter((t) => propTerms.includes(t));
+      if (patternHit || highRiskHit || termOverlap.length >= 2) {
+        conflicts.push({ type: "forbidden", idx, text: line });
       }
     });
     (project.principles || []).forEach((line, idx) => {
       const l = line.toLowerCase();
-      for (const r of rules) {
-        if (r.kws.some((k) => lower.includes(k)) && r.matchRule.some((m) => l.includes(m))) {
-          conflicts.push({ type: "principle", idx, text: line });
-          break;
-        }
+      const patternHit = rules.some((r) => r.kws.some((k) => lower.includes(k)) && r.matchRule.some((m) => l.includes(m)));
+      const ruleTerms = extractMeaningfulTerms(line);
+      const termOverlap = ruleTerms.filter((t) => propTerms.includes(t));
+      if (patternHit || termOverlap.length >= 2) {
+        conflicts.push({ type: "principle", idx, text: line });
       }
     });
     return conflicts;
@@ -514,13 +775,15 @@
     const autoLevers = [];
 
     const hasNewTable = ["폴더", "즐겨찾기", "북마크", "게시판", "댓글", "별점", "알림", "시간표"].some((k) => lower.includes(k));
-    const hasNewCol = ["학년", "필터", "가중치", "난이도", "근거", "태그", "점수", "카테고리"].some((k) => lower.includes(k));
+    const hasNewCol = ["학년", "필터", "가중치", "난이도", "근거", "태그", "점수", "카테고리", "우선순위"].some((k) => lower.includes(k));
     const hasHeavyAi = ["rag", "재학습", "벡터", "음성", "stt", "멀티모달", "자동 교체", "자동 확정", "덮어쓰기"].some((k) => lower.includes(k));
-    const hasPromptAi = ["추천", "ai", "프롬프트", "요약", "근거", "첨삭", "추출", "채점", "자동"].some((k) => lower.includes(k));
-    const hasExternal = ["카톡", "슬랙", "봇", "웹훅", "캘린더", "외부 api", "실시간 발송"].some((k) => lower.includes(k));
+    const hasPromptAi = ["추천", "ai", "프롬프트", "요약", "근거", "첨삭", "추출", "채점", "매칭", "자동"].some((k) => lower.includes(k));
+    const hasExternal = ["카톡", "슬랙", "봇", "웹훅", "캘린더", "외부 api", "실시간 발송", "결제", "소셜 로그인", "크롤링"].some((k) => lower.includes(k));
     const isUiOnly =
       ["배지", "색상", "툴팁", "문구", "이미 있는", "기존 컬럼"].some((k) => lower.includes(k)) &&
       !hasNewTable && !hasHeavyAi && !hasExternal;
+
+    const conflicts = detectConflicts(combined, project);
 
     if (hasNewTable) {
       originalSchemaChange = "new_table";
@@ -548,6 +811,10 @@
       dbNotes.push("외부 연동 예외 처리 추가");
       autoLevers.push("fallback");
     }
+    if (!hasNewTable && !hasHeavyAi && !hasExternal && conflicts.some((c) => c.type === "forbidden")) {
+      tech -= 16; collab -= 18;
+      autoLevers.push("defer_v2");
+    }
     if (isUiOnly) {
       user += 6; tech = Math.max(tech, 88); ai = Math.max(ai, 86); collab = Math.max(collab, 88);
       dbNotes.push("기존 DB 컬럼 재사용");
@@ -560,7 +827,6 @@
       ai: clamp(ai, 15, 96),
       collab: clamp(collab, 15, 96)
     };
-    const conflicts = detectConflicts(combined, project);
     const crossMatch = findCrossProjectMatch(combined, project.id);
 
     return {
@@ -691,33 +957,6 @@
       `- DB 범위: ${dec.affectedDb}`,
       `- AI 범위: ${dec.affectedAi}`,
       rules || "- 기존 스키마 및 원칙 유지"
-    ].join("\n");
-  }
-
-  function compileMasterProjectPrompt(project) {
-    const decLines = project.decisions
-      .map((d) => `- [${d.id} · ${STATUS_META[d.status].label} · ${SCHEMA_META[d.schemaChange].label}] ${d.title}: ${d.decisionReason || d.summary}`)
-      .join("\n");
-    return [
-      `# 프로젝트 전체 AI 가드레일 — ${project.name}`,
-      ``,
-      `## 핵심 목표`,
-      project.goal,
-      ``,
-      `## 기획 원칙 (DO)`,
-      ...(project.principles || []).map((p) => `- ${p}`),
-      ``,
-      `## 금지선 (DON'T)`,
-      ...(project.forbidden || []).map((f) => `- ${f}`),
-      ``,
-      `## DB 테이블 기준`,
-      project.dbSchemaText,
-      ``,
-      `## AI 입출력 기준`,
-      project.aiSpec,
-      ``,
-      `## 등록된 결정 (${project.decisions.length}건)`,
-      decLines || "- 없음"
     ].join("\n");
   }
 
@@ -864,10 +1103,10 @@
   // --------------------------------------------------------------------------
   const ROUTES = {
     start: { title: "시작 화면", isStartScreen: true },
-    intro: { title: "시작 안내", render: renderIntroView },
-    project: { title: "프로젝트 설정 · 지도", render: renderProjectView },
+    intro: { title: "프로젝트 서랍", render: renderIntroView },
+    project: { title: "기준 · 금지선", render: renderProjectView },
     simulate: { title: "새 기능 검토", render: renderSimulateView },
-    decisions: { title: "결정 관리 · 공유", render: renderDecisionsView }
+    decisions: { title: "결정 관리", render: renderDecisionsView }
   };
 
   function getRouteFromHash() {
@@ -917,6 +1156,23 @@
     document.querySelectorAll("#mainNav .nav-item").forEach((el) => {
       el.classList.toggle("active", el.dataset.route === ui.route);
     });
+    const stepOrder = ["project", "simulate", "decisions"];
+    const curStepIdx = stepOrder.indexOf(ui.route);
+    document.querySelectorAll("#workflowStepStrip .step-pill").forEach((el) => {
+      const idx = stepOrder.indexOf(el.dataset.stepRoute);
+      el.classList.toggle("active", idx === curStepIdx);
+      el.classList.toggle("done", curStepIdx > 0 && idx >= 0 && idx < curStepIdx);
+    });
+    const hintEl = document.getElementById("stepStripHint");
+    if (hintEl) {
+      const hints = {
+        intro: `<a href="#project" class="step-next-link">① 기준 설정부터 시작 →</a>`,
+        project: `<a href="#simulate" class="step-next-link">다음: ② 새 기능 검토 →</a>`,
+        simulate: `<a href="#decisions" class="step-next-link">다음: ③ 결정 공유 →</a>`,
+        decisions: `<a href="#simulate" class="step-next-link">+ 새 기능 다시 검토 →</a>`
+      };
+      hintEl.innerHTML = hints[ui.route] || "";
+    }
     const bc = document.getElementById("breadcrumbCurrent");
     if (bc) bc.textContent = ROUTES[ui.route].title;
 
@@ -928,73 +1184,118 @@
   }
 
   // --------------------------------------------------------------------------
-  // Page 1: #intro — 시작 안내 (오프닝 페이지)
+  // Page 1: #intro — 프로젝트 서랍 (여러 프로젝트 맥락·금지선·미결정 한눈에 보기)
   // --------------------------------------------------------------------------
   function renderIntroView() {
     const active = getActiveProject();
+    let totalPending = 0;
+    let totalDeferred = 0;
+    let totalDone = 0;
+    state.projects.forEach((p) => {
+      (p.decisions || []).forEach((d) => {
+        if (d.status === "pending") totalPending += 1;
+        else if (d.status === "deferred") totalDeferred += 1;
+        else totalDone += 1;
+      });
+    });
 
     return `
       <div class="stack-lg">
-        <!-- 사이트 소개 히어로 -->
+        <!-- 프로젝트 서랍 상단 요약 -->
         <section class="intro-hero">
-          <span class="intro-tag">CHANGE &amp; CONTEXT LOG FOR TEAM PROJECTS</span>
-          <h1>C-Log — 팀 프로젝트 변경 검토 · 맥락 로그</h1>
+          <span class="intro-tag">PLANNER PROJECT DRAWER</span>
+          <h1>프로젝트 서랍 (${state.projects.length}개)</h1>
           <p>
-            팀에서 나오는 기능 제안을 <strong>사용자 · DB · AI · 협업 4가지 관점</strong>으로 시뮬레이션해 현실적인 타협점을 찾고,
-            확정된 원칙과 결정을 <strong>팀원 공유 문구</strong>와 <strong>AI 코딩툴 프롬프트</strong>로 바로 내보내는 도구입니다.
+            여러 프로젝트의 <strong>핵심 목표 · 절대 금지선 · 결정할 사항</strong>을 한눈에 보관합니다.
+            전체 <strong>결정 대기 ${totalPending}건</strong> · 보류 ${totalDeferred}건 · 확정/완료 ${totalDone}건
           </p>
           <div class="intro-actions">
-            <button type="button" class="btn btn-primary" data-go="project">프로젝트 설정 · 지도 열기 →</button>
-            <button type="button" class="btn btn-on-dark" data-go="simulate">새 기능 바로 검토하기</button>
+            <button type="button" class="btn btn-primary" id="introNewProjBtn">+ 새 프로젝트 담기</button>
+            <button type="button" class="btn btn-on-dark" data-go="project">[${escapeHtml(active.code)}] 기준 · 금지선 열기 →</button>
+            <button type="button" class="btn btn-on-dark" data-go="simulate">새 기능 검토하기</button>
           </div>
         </section>
 
-        <!-- 페이지별 안내 3카드 -->
-        <section class="grid-3" aria-label="페이지 안내">
-          <div class="guide-card">
-            <span class="guide-step">01 · 기준 설정 및 맥락 확인</span>
-            <h2>프로젝트 설정 · 지도</h2>
-            <p>프로젝트의 핵심 목표, 기획 원칙, 금지선, DB·AI 기준을 수정하고 현재 등록된 결정들과의 연결 관계를 지도로 봅니다.</p>
-            <div><button type="button" class="btn btn-outline btn-sm" data-go="project">이동하기 →</button></div>
-          </div>
-
-          <div class="guide-card">
-            <span class="guide-step">02 · 시뮬레이션 및 등록</span>
-            <h2>새 기능 검토</h2>
-            <p>새로운 기능 아이디어를 입력해 4관점 점수와 원칙 충돌 여부를 확인하고, 타협 스위치로 조정한 뒤 결정 목록에 등록합니다.</p>
-            <div><button type="button" class="btn btn-outline btn-sm" data-go="simulate">이동하기 →</button></div>
-          </div>
-
-          <div class="guide-card">
-            <span class="guide-step">03 · 상태 수정 및 내보내기</span>
-            <h2>결정 관리 · 공유</h2>
-            <p>등록된 결정의 상태(대기·승인·보류·완료)와 내용을 수정하고, 카카오톡 공유 문구 및 AI 코딩툴용 프롬프트를 복사합니다.</p>
-            <div><button type="button" class="btn btn-outline btn-sm" data-go="decisions">이동하기 →</button></div>
-          </div>
-        </section>
-
-        <!-- 프로젝트 빠른 선택 -->
-        <section class="card stack-md">
+        <!-- 프로젝트 서랍 카드 그리드 -->
+        <section class="stack-md" aria-label="저장된 프로젝트 서랍">
           <div class="card-head" style="margin-bottom:0;">
-            <h2 class="card-title">프로젝트 선택 (${state.projects.length}개)</h2>
-            <button type="button" class="btn btn-outline btn-sm" id="introNewProjBtn">+ 새 프로젝트 만들기</button>
+            <h2 class="card-title">저장된 프로젝트 (${state.projects.length}개)</h2>
+            <span class="muted-sm">카드를 클릭하면 해당 프로젝트의 목표·금지선·검토할 목록이 열립니다.</span>
           </div>
-          <div class="grid-3">
+
+          <div class="drawer-grid">
             ${state.projects
               .map((p) => {
                 const isCur = p.id === active.id;
+                const decs = p.decisions || [];
+                const pendingList = decs.filter((d) => d.status === "pending");
+                const deferredCount = decs.filter((d) => d.status === "deferred").length;
+                const forbiddenFirst = (p.forbidden && p.forbidden[0]) || "미설정";
+                const forbiddenMore = (p.forbidden || []).length > 1 ? ` 외 ${p.forbidden.length - 1}건` : "";
+                const canDelete = !["P1", "P2", "P3"].includes(p.id) && state.projects.length > 1;
+
+                let statusSummaryHtml = `아직 검토된 기능 없음 — 첫 검토 필요`;
+                if (pendingList.length > 0) {
+                  statusSummaryHtml = `<strong>결정 필요:</strong> ${escapeHtml(truncate(pendingList[0].title, 34))}${pendingList.length > 1 ? ` 외 ${pendingList.length - 1}건` : ""}`;
+                } else if (decs.length > 0) {
+                  const latest = decs[0];
+                  statusSummaryHtml = `<strong>최근 기록:</strong> ${escapeHtml(truncate(latest.title, 30))} (${STATUS_META[latest.status].label})`;
+                }
+
                 return `
-                  <button type="button" class="project-pick-card ${isCur ? "active" : ""}" data-pick-proj="${escapeHtml(p.id)}">
-                    <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+                  <article class="drawer-card ${isCur ? "active" : ""}">
+                    <div class="drawer-card-head">
                       <span class="badge" style="border-color:${p.color};color:${p.color};">${escapeHtml(p.code)} · ${escapeHtml(p.stage)}</span>
-                      ${isCur ? `<span class="badge badge-solid-blue">선택됨</span>` : ""}
+                      <div style="display:flex;gap:4px;flex-wrap:wrap;">
+                        ${
+                          pendingList.length > 0
+                            ? `<span class="badge badge-red">대기 ${pendingList.length}건</span>`
+                            : `<span class="badge badge-teal">대기 0건</span>`
+                        }
+                        ${isCur ? `<span class="badge badge-solid-blue">선택됨</span>` : ""}
+                      </div>
                     </div>
-                    <strong style="font-size:14.5px;margin-top:4px;">${escapeHtml(p.name)}</strong>
-                    <span class="muted-sm">결정 ${p.decisions.length}건</span>
-                  </button>
+
+                    <h3 class="drawer-title">${escapeHtml(p.name)}</h3>
+                    <p class="drawer-goal">${escapeHtml(truncate(p.goal, 72))}</p>
+
+                    <div class="drawer-forbidden-line">
+                      <span class="drawer-forbidden-tag">금지선</span>
+                      ${escapeHtml(truncate(forbiddenFirst, 46))}${forbiddenMore}
+                    </div>
+
+                    <div class="drawer-pending-line">${statusSummaryHtml}</div>
+
+                    <div class="drawer-foot">
+                      <span class="muted-sm">전체 ${decs.length}건 · 보류 ${deferredCount}건</span>
+                      <div style="display:flex;gap:6px;">
+                        ${canDelete ? `<button type="button" class="btn btn-danger btn-sm" data-delete-proj="${escapeHtml(p.id)}">삭제</button>` : ""}
+                        <button type="button" class="btn ${isCur ? "btn-primary" : "btn-outline"} btn-sm" data-pick-proj="${escapeHtml(p.id)}">서랍 열기 →</button>
+                      </div>
+                    </div>
+                  </article>
                 `;
               })
               .join("")}
+          </div>
+        </section>
+
+        <!-- 사용 흐름 요약 3카드 -->
+        <section class="grid-3" aria-label="작업 순서">
+          <div class="guide-card">
+            <span class="guide-step">① 기준 · 금지선 확인</span>
+            <h2>잊지 말아야 할 기준</h2>
+            <p>프로젝트를 열면 핵심 목표, 절대 금지선, 아직 결정되지 않은 검토 안건을 바로 확인합니다.</p>
+          </div>
+          <div class="guide-card">
+            <span class="guide-step">② 새 기능 검토</span>
+            <h2>4관점 점수 · 타협</h2>
+            <p>새 아이디어가 들어오면 4관점 점수와 금지선 충돌 여부를 따지고 타협 스위치로 현실안을 고릅니다.</p>
+          </div>
+          <div class="guide-card">
+            <span class="guide-step">③ 결정 보관</span>
+            <h2>채택 · 보류 이력 축적</h2>
+            <p>검토 결과를 대기·승인·보류로 기록해 다음 회의나 다음 버전 때 헷갈리지 않게 꺼내 봅니다.</p>
           </div>
         </section>
       </div>
@@ -1002,18 +1303,22 @@
   }
 
   // --------------------------------------------------------------------------
-  // Page 2: #project — 프로젝트 설정 · 지도 (명확한 수정 버튼 + 연결 지도)
+  // Page 2: #project — 기준 · 눈에 띄는 금지선 · 결정할 사항 · 연결 지도
   // --------------------------------------------------------------------------
   function renderProjectView() {
     const p = getActiveProject();
     const tables = parseDbSchema(p.dbSchemaText);
+    const decs = p.decisions || [];
+    const pendingList = decs.filter((d) => d.status === "pending");
+    const deferredList = decs.filter((d) => d.status === "deferred");
+
     const validIds = [
       ...(p.principles || []).map((_, i) => `P_${i}`),
-      ...(p.decisions || []).map((d) => d.id),
+      ...decs.map((d) => d.id),
       ...(p.forbidden || []).map((_, i) => `F_${i}`)
     ];
     if (!ui.selectedNodeId || !validIds.includes(ui.selectedNodeId)) {
-      ui.selectedNodeId = p.decisions[0] ? p.decisions[0].id : validIds[0] || null;
+      ui.selectedNodeId = decs[0] ? decs[0].id : validIds[0] || null;
     }
 
     const graph = buildCausalGraphSvg(p, ui.selectedNodeId);
@@ -1022,28 +1327,101 @@
     return `
       <div class="stack-lg">
         <div class="page-bar">
-          <h1>프로젝트 설정 · 지도</h1>
+          <h1>기준 · 금지선</h1>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button type="button" class="btn btn-outline" id="openEditProjectBtn">프로젝트 기준 수정</button>
+            <button type="button" class="btn btn-outline" id="openEditProjectBtn">기준 · 금지선 수정</button>
             <button type="button" class="btn btn-primary" data-go="simulate">+ 새 기능 검토</button>
           </div>
         </div>
 
-        <!-- 현재 프로젝트 기준 요약 카드 (즉시 수정 버튼 제공) -->
-        <section class="card stack-md">
+        <!-- 1. 핵심 목표 요약 -->
+        <section class="card stack-sm">
           <div class="card-head" style="margin-bottom:0;">
             <div>
               <span class="badge badge-blue" style="margin-bottom:4px;">${escapeHtml(p.code)} · ${escapeHtml(p.stage)}</span>
-              <h2 class="card-title" style="font-size:17px;">${escapeHtml(p.name)}</h2>
+              <h2 class="card-title" style="font-size:18px;">${escapeHtml(p.name)}</h2>
             </div>
             <button type="button" class="btn btn-ghost btn-sm" id="openEditProjectBtn2">기준 수정</button>
           </div>
-
           <div class="info-block">
-            <h4>핵심 목표</h4>
-            <p>${escapeHtml(p.goal)}</p>
+            <h4>이 프로젝트의 핵심 목표</h4>
+            <p style="font-size:14px;font-weight:700;color:var(--ink);">${escapeHtml(p.goal)}</p>
+          </div>
+        </section>
+
+        <!-- 2. 눈에 확 띄는 절대 금지선 강조 블록 -->
+        <section class="forbidden-spotlight" aria-label="절대 금지선">
+          <div class="forbidden-spotlight-head">
+            <div class="forbidden-spotlight-title">
+              <span>절대 금지선 — 건드리면 안 되는 기준 (${(p.forbidden || []).length}건)</span>
+            </div>
+            <button type="button" class="btn btn-danger btn-sm" id="openEditProjectBtnForbidden">금지선 수정</button>
+          </div>
+          <div class="forbidden-grid">
+            ${
+              (p.forbidden || []).length
+                ? (p.forbidden || []).map((x, idx) => `<div class="forbidden-item">금지 ${idx + 1}. ${escapeHtml(x)}</div>`).join("")
+                : `<div class="forbidden-item">등록된 금지선이 없습니다. 기준 수정에서 추가하세요.</div>`
+            }
+          </div>
+        </section>
+
+        <!-- 3. 지금 결정 · 검토해야 할 사항 -->
+        <section class="pending-spotlight" aria-label="지금 결정해야 할 사항">
+          <div class="card-head" style="margin-bottom:0;">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <h2 class="card-title">지금 결정 · 검토할 사항</h2>
+              <span class="badge ${pendingList.length ? "badge-red" : "badge-teal"}">검토 대기 ${pendingList.length}건</span>
+              <span class="badge badge-gray">보류 ${deferredList.length}건</span>
+            </div>
+            <button type="button" class="btn btn-outline btn-sm" data-go="decisions">전체 결정 관리 →</button>
           </div>
 
+          ${
+            pendingList.length > 0
+              ? `<div class="stack-sm">
+                  ${pendingList
+                    .map(
+                      (d) => `
+                        <div class="pending-row">
+                          <div class="pending-row-main">
+                            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:3px;">
+                              <span class="badge badge-gray" style="font-family:ui-monospace,monospace;">${escapeHtml(d.id)}</span>
+                              <span class="badge ${SCHEMA_META[d.schemaChange].badgeClass}">DB: ${SCHEMA_META[d.schemaChange].label}</span>
+                            </div>
+                            <strong style="font-size:14px;display:block;">${escapeHtml(d.title)}</strong>
+                            <span class="muted-sm">${escapeHtml(d.decisionReason || d.summary)}</span>
+                          </div>
+                          <div class="pending-row-actions">
+                            <button type="button" class="btn btn-primary btn-sm" data-quick-status="${escapeHtml(d.id)}" data-status-val="approved">승인</button>
+                            <button type="button" class="btn btn-danger btn-sm" data-quick-status="${escapeHtml(d.id)}" data-status-val="deferred">보류</button>
+                            <button type="button" class="btn btn-outline btn-sm" data-jump-edit-dec="${escapeHtml(d.id)}">상세</button>
+                          </div>
+                        </div>
+                      `
+                    )
+                    .join("")}
+                </div>`
+              : decs.length === 0
+              ? `<div class="empty-state" style="padding:18px 14px;">
+                  <h3>아직 검토한 기능 제안이 없습니다</h3>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:center;margin-top:8px;">
+                    <button type="button" class="btn btn-primary btn-sm" data-go="simulate">새 기능 직접 검토하기 →</button>
+                    ${(p.quickProposals || [])
+                      .slice(0, 2)
+                      .map((q, i) => `<button type="button" class="btn btn-outline btn-sm" data-quick-sim-run="${i}">${escapeHtml(q.label)}</button>`)
+                      .join("")}
+                  </div>
+                </div>`
+              : `<div class="alert-bar alert-teal" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <span>현재 대기 중인 미결정 안건이 없습니다. (총 결정 ${decs.length}건 중 보류 ${deferredList.length}건)</span>
+                  <button type="button" class="btn btn-primary btn-sm" data-go="simulate">+ 새 기능 검토하기</button>
+                </div>`
+          }
+        </section>
+
+        <!-- 4. 기획 원칙 · DB · AI 기준 -->
+        <section class="card stack-md">
           <div class="grid-2">
             <div>
               <div style="font-size:12px;font-weight:800;color:var(--teal);margin-bottom:6px;">기획 원칙 (${(p.principles || []).length})</div>
@@ -1051,32 +1429,25 @@
                 ${(p.principles || []).map((x) => `<li>${escapeHtml(x)}</li>`).join("")}
               </ul>
             </div>
-            <div>
-              <div style="font-size:12px;font-weight:800;color:var(--red);margin-bottom:6px;">금지선 (${(p.forbidden || []).length})</div>
-              <ul class="rule-list forbidden">
-                ${(p.forbidden || []).map((x) => `<li>${escapeHtml(x)}</li>`).join("")}
-              </ul>
-            </div>
-          </div>
-
-          <div class="grid-2">
-            <div class="info-block">
-              <h4>DB 테이블 (${tables.length}개)</h4>
-              <p style="font-family:ui-monospace,monospace;font-size:12px;white-space:pre-line;">${escapeHtml(p.dbSchemaText)}</p>
-            </div>
-            <div class="info-block">
-              <h4>AI 입출력</h4>
-              <p>${escapeHtml(p.aiSpec)}</p>
+            <div class="stack-sm">
+              <div class="info-block">
+                <h4>DB 테이블 (${tables.length}개)</h4>
+                <p style="font-family:ui-monospace,monospace;font-size:12px;white-space:pre-line;">${escapeHtml(p.dbSchemaText)}</p>
+              </div>
+              <div class="info-block">
+                <h4>AI 입출력 기준</h4>
+                <p>${escapeHtml(p.aiSpec)}</p>
+              </div>
             </div>
           </div>
         </section>
 
-        <!-- 결정 연결 지도 + 선택 항목 -->
+        <!-- 5. 결정 연결 지도 + 선택 항목 -->
         <section class="grid-project">
           <div class="card">
             <div class="card-head">
               <h2 class="card-title">결정 연결 지도</h2>
-              <span class="badge badge-gray">결정 ${p.decisions.length}건</span>
+              <span class="badge badge-gray">결정 ${decs.length}건</span>
             </div>
             <div class="graph-box">${graph.svg}</div>
           </div>
@@ -1179,7 +1550,7 @@
                 </div>
                 <div class="field">
                   <label for="simProposer">제안자</label>
-                  <input id="simProposer" class="input" type="text" value="${escapeHtml(f.proposer)}" />
+                  <input id="simProposer" class="input" type="text" placeholder="예: AI 팀원, 프론트엔드" value="${escapeHtml(f.proposer)}" />
                 </div>
 
                 ${f.error ? `<div class="alert-bar alert-red" role="alert">${escapeHtml(f.error)}</div>` : ""}
@@ -1212,19 +1583,18 @@
 
           <!-- 결과 영역 -->
           <section>
-            ${draft ? renderSimResult(draft, outcome) : renderSimPlaceholder(p)}
+            ${draft ? renderSimResult(draft, outcome) : renderSimPlaceholder()}
           </section>
         </div>
       </div>
     `;
   }
 
-  function renderSimPlaceholder(p) {
+  function renderSimPlaceholder() {
     return `
       <div class="card" style="min-height:340px;display:flex;align-items:center;justify-content:center;">
         <div class="empty-state" style="border:none;">
-          <h3>기능 제안을 입력하고 검토를 실행하세요</h3>
-          ${p.quickProposals && p.quickProposals.length ? `<button type="button" class="btn btn-primary btn-sm" data-sim-sample-run="0">샘플 1 바로 실행 →</button>` : ""}
+          <h3>기능 제안을 입력하고 ‘검토 실행 →’을 누르세요</h3>
         </div>
       </div>
     `;
@@ -1249,10 +1619,15 @@
 
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
           <h2 class="card-title" style="font-size:17px;">${escapeHtml(draft.title)}</h2>
-          <div style="display:flex;gap:6px;">
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <span class="badge badge-gray">규칙 기반 모의 판정</span>
             <span class="badge badge-solid-blue">평균 ${outcome.avg}점</span>
             <span class="badge ${sc.badgeClass}">DB: ${sc.label}</span>
           </div>
+        </div>
+
+        <div class="info-block" style="padding:8px 11px;">
+          <p style="font-size:12.5px;"><strong>DB · AI 변경 범위:</strong> ${escapeHtml(outcome.affectedDbFinal)} · ${escapeHtml(outcome.affectedAiFinal)}</p>
         </div>
 
         <!-- 레이더 + 점수 -->
@@ -1393,9 +1768,8 @@
     return `
       <div class="stack-lg">
         <div class="page-bar">
-          <h1>결정 관리 · 공유</h1>
+          <h1>결정 관리</h1>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button type="button" class="btn btn-outline" id="decisionsMasterPromptBtn">프로젝트 전체 AI 프롬프트</button>
             <button type="button" class="btn btn-primary" data-go="simulate">+ 새 기능 검토</button>
           </div>
         </div>
@@ -1519,12 +1893,60 @@
           navigate("project");
         });
       });
+      document.querySelectorAll("[data-delete-proj]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const pid = btn.dataset.deleteProj;
+          if (state.projects.length <= 1) return;
+          const next = clone(state);
+          const idx = next.projects.findIndex((x) => x.id === pid);
+          if (idx < 0) return;
+          const removed = next.projects[idx];
+          next.projects.splice(idx, 1);
+          if (next.activeProjectId === pid) next.activeProjectId = next.projects[0].id;
+          saveState(next);
+          showToast(`[${removed.code}] ${removed.name} 서랍에서 삭제됨`);
+          renderApp();
+        });
+      });
     }
 
     if (route === "project") {
       document.getElementById("openEditProjectBtn")?.addEventListener("click", () => openProjectModal("edit"));
       document.getElementById("openEditProjectBtn2")?.addEventListener("click", () => openProjectModal("edit"));
+      document.getElementById("openEditProjectBtnForbidden")?.addEventListener("click", () => openProjectModal("edit"));
       document.getElementById("nodeEditRuleBtn")?.addEventListener("click", () => openProjectModal("edit"));
+
+      document.querySelectorAll("[data-quick-status]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const decId = btn.dataset.quickStatus;
+          const newStatus = btn.dataset.statusVal;
+          const next = clone(state);
+          const proj = next.projects.find((x) => x.id === next.activeProjectId);
+          const dec = proj && proj.decisions.find((d) => d.id === decId);
+          if (!dec) return;
+          dec.status = newStatus;
+          dec.updatedAt = formatNow();
+          if (newStatus === "deferred" && !dec.deferTiming) dec.deferTiming = DEFER_TIMING_OPTIONS[0];
+          saveState(next);
+          showToast(`${dec.id} 상태 → ${STATUS_META[newStatus].label}`);
+          renderApp();
+        });
+      });
+
+      document.querySelectorAll("[data-quick-sim-run]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const p = getActiveProject();
+          const q = (p.quickProposals || [])[Number(btn.dataset.quickSimRun)];
+          if (q) {
+            ui.simForm.title = q.title;
+            ui.simForm.proposer = q.proposer;
+            ui.simForm.rawText = q.rawText;
+            ui.simForm.error = "";
+            ui.simDraft = null;
+          }
+          navigate("simulate");
+        });
+      });
 
       document.querySelectorAll("[data-graph-node]").forEach((el) => {
         el.addEventListener("click", () => { ui.selectedNodeId = el.dataset.graphNode; renderApp(); });
@@ -1551,29 +1973,29 @@
       const p = getActiveProject();
       const sync = () => {
         ui.simForm.title = document.getElementById("simTitle")?.value || "";
-        ui.simForm.proposer = document.getElementById("simProposer")?.value || "팀원";
+        ui.simForm.proposer = document.getElementById("simProposer")?.value || "";
         ui.simForm.rawText = document.getElementById("simRawText")?.value || "";
       };
       ["simTitle", "simProposer", "simRawText"].forEach((id) => {
         document.getElementById(id)?.addEventListener("input", sync);
       });
 
-      const runSample = (idx) => {
+      const fillSample = (idx) => {
         const q = (p.quickProposals || [])[idx];
         if (!q) return;
         ui.simForm.title = q.title;
         ui.simForm.proposer = q.proposer;
         ui.simForm.rawText = q.rawText;
         ui.simForm.error = "";
-        ui.simDraft = runSimulation(ui.simForm, p);
+        ui.simDraft = null;
         renderApp();
+        showToast("샘플 내용을 채웠습니다. ‘검토 실행 →’을 눌러 주세요.");
       };
 
-      document.querySelectorAll("[data-sim-sample]").forEach((b) => b.addEventListener("click", () => runSample(Number(b.dataset.simSample))));
-      document.querySelectorAll("[data-sim-sample-run]").forEach((b) => b.addEventListener("click", () => runSample(Number(b.dataset.simSampleRun))));
+      document.querySelectorAll("[data-sim-sample]").forEach((b) => b.addEventListener("click", () => fillSample(Number(b.dataset.simSample))));
 
       document.getElementById("simResetFormBtn")?.addEventListener("click", () => {
-        ui.simForm.title = ""; ui.simForm.rawText = ""; ui.simForm.error = ""; ui.simDraft = null;
+        ui.simForm.title = ""; ui.simForm.proposer = ""; ui.simForm.rawText = ""; ui.simForm.error = ""; ui.simDraft = null;
         renderApp();
       });
 
@@ -1596,8 +2018,6 @@
 
     if (route === "decisions") {
       const p = getActiveProject();
-
-      document.getElementById("decisionsMasterPromptBtn")?.addEventListener("click", () => openMasterPromptModal(p));
 
       document.querySelectorAll("[data-dec-filter]").forEach((b) => {
         b.addEventListener("click", () => { ui.decisionsFilter.status = b.dataset.decFilter; renderApp(); });
@@ -1754,7 +2174,7 @@
       next.nextDecisionSeq += 1;
       saveState(next);
 
-      ui.simDraft = null; ui.simForm.title = ""; ui.simForm.rawText = ""; ui.simSubmitting = false;
+      ui.simDraft = null; ui.simForm.title = ""; ui.simForm.proposer = ""; ui.simForm.rawText = ""; ui.simSubmitting = false;
       ui.decisionsFilter = { status: "all", schema: "all", query: "" };
       showToast(`${newId} 결정이 등록되었습니다.`);
       navigate("decisions");
@@ -1770,10 +2190,55 @@
     next.activeProjectId = pid;
     saveState(next);
     ui.selectedNodeId = null; ui.simDraft = null; ui.editingDecisionId = null;
-    ui.simForm.title = ""; ui.simForm.rawText = ""; ui.simForm.error = "";
+    ui.simForm.title = ""; ui.simForm.proposer = ""; ui.simForm.rawText = ""; ui.simForm.error = "";
     ui.decisionsFilter = { status: "all", schema: "all", query: "" };
     showToast(`[${getActiveProject().code}] ${getActiveProject().name} 선택됨`);
     renderApp();
+  }
+
+  function syncProjectModalUI() {
+    const isEdit = ui.projectModalMode === "edit";
+    const modeTabs = document.getElementById("pmModeTabs");
+    const quickBox = document.getElementById("pmQuickBox");
+    const readmeBox = document.getElementById("pmReadmeBox");
+    const toggleRow = document.getElementById("pmDetailsToggleRow");
+    const structWrap = document.getElementById("pmStructuredWrap");
+    const toggleBtn = document.getElementById("pmToggleDetailsBtn");
+    const errEl = document.getElementById("pmFormError");
+    if (errEl) { errEl.classList.add("hidden"); errEl.textContent = ""; }
+
+    modeTabs?.classList.toggle("hidden", isEdit);
+    if (isEdit) {
+      quickBox?.classList.add("hidden");
+      readmeBox?.classList.add("hidden");
+      toggleRow?.classList.add("hidden");
+      structWrap?.classList.remove("hidden");
+      return;
+    }
+
+    document.querySelectorAll("#pmModeTabs .modal-tab").forEach((b) => {
+      b.classList.toggle("active", b.dataset.pmMode === ui.pmMode);
+    });
+    quickBox?.classList.toggle("hidden", ui.pmMode !== "quick");
+    readmeBox?.classList.toggle("hidden", ui.pmMode !== "readme");
+
+    const showToggle = ui.pmMode !== "manual";
+    toggleRow?.classList.toggle("hidden", !showToggle);
+    const showStruct = ui.pmMode === "manual" || ui.pmDetailsOpen;
+    structWrap?.classList.toggle("hidden", !showStruct);
+    if (toggleBtn) toggleBtn.textContent = showStruct ? "상세 기준 접기" : "상세 기준 보기/수정";
+  }
+
+  function applyDraftToModalFields(draft) {
+    if (draft.name) document.getElementById("pmName").value = draft.name;
+    if (draft.stage) document.getElementById("pmStage").value = draft.stage;
+    document.getElementById("pmGoal").value = draft.goal || "";
+    document.getElementById("pmPrinciples").value = (draft.principles || []).join("\n");
+    document.getElementById("pmForbidden").value = (draft.forbidden || []).join("\n");
+    document.getElementById("pmDb").value = draft.dbSchemaText || "";
+    document.getElementById("pmAi").value = draft.aiSpec || "";
+    const statusText = document.getElementById("pmDraftStatusText");
+    if (statusText) statusText.textContent = "초안이 채워졌습니다. 수정하거나 바로 생성할 수 있습니다.";
   }
 
   function openProjectModal(mode) {
@@ -1783,7 +2248,7 @@
 
     if (mode === "edit") {
       const p = getActiveProject();
-      titleEl.textContent = "프로젝트 기준 수정";
+      titleEl.textContent = "프로젝트 기준 · 금지선 수정";
       submitEl.textContent = "수정 내용 저장";
       document.getElementById("pmName").value = p.name;
       document.getElementById("pmStage").value = p.stage;
@@ -1792,12 +2257,20 @@
       document.getElementById("pmForbidden").value = (p.forbidden || []).join("\n");
       document.getElementById("pmDb").value = p.dbSchemaText;
       document.getElementById("pmAi").value = p.aiSpec;
+      ui.pmDetailsOpen = true;
     } else {
-      titleEl.textContent = "새 프로젝트 만들기";
-      submitEl.textContent = "프로젝트 생성";
+      titleEl.textContent = "새 프로젝트 서랍에 담기";
+      submitEl.textContent = "서랍에 저장";
       document.getElementById("projectModalForm").reset();
       document.getElementById("pmStage").value = "MVP 기획 · AI+DB";
+      const fileLabel = document.getElementById("pmReadmeFileName");
+      if (fileLabel) fileLabel.textContent = "선택된 파일 없음";
+      const statusText = document.getElementById("pmDraftStatusText");
+      if (statusText) statusText.textContent = "이름 + 한 줄 소개나 README만 넣고 바로 저장해도 됩니다.";
+      ui.pmMode = "quick";
+      ui.pmDetailsOpen = false;
     }
+    syncProjectModalUI();
     document.getElementById("projectModal").classList.remove("hidden");
   }
 
@@ -1811,16 +2284,6 @@
     ui.decisionsFilter = { status: "all", schema: "all", query: "" };
     showToast("기본 샘플 데이터로 초기화했습니다.");
     renderApp();
-  }
-
-  function exportJsonBackup() {
-    const blob = new Blob([JSON.stringify({ exportedAt: formatNow(), app: "C-Log", ...state }, null, 2)], { type: "application/json;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url; a.download = "c-log-backup.json";
-    document.body.appendChild(a); a.click(); a.remove();
-    URL.revokeObjectURL(url);
-    showToast("백업 파일을 저장했습니다.");
   }
 
   function copyText(text, msg) {
@@ -1845,14 +2308,6 @@
     document.getElementById("briefModal").classList.remove("hidden");
   }
 
-  function openMasterPromptModal(project) {
-    ui.modalContext = { type: "master", project, mode: "ai" };
-    document.getElementById("briefModalTabs").classList.add("hidden");
-    document.getElementById("briefModalTitle").textContent = `${project.name} — 전체 AI 프롬프트`;
-    document.getElementById("briefModalText").value = compileMasterProjectPrompt(project);
-    document.getElementById("briefModal").classList.remove("hidden");
-  }
-
   function renderBriefModalBody() {
     const ctx = ui.modalContext;
     if (!ctx || ctx.type !== "decision") return;
@@ -1874,11 +2329,110 @@
     document.getElementById("closeProjModalBtn2")?.addEventListener("click", closeProjectModal);
     document.getElementById("projectModal")?.addEventListener("click", (e) => { if (e.target.id === "projectModal") closeProjectModal(); });
 
+    document.querySelectorAll("#pmModeTabs .modal-tab").forEach((b) => {
+      b.addEventListener("click", () => {
+        ui.pmMode = b.dataset.pmMode;
+        if (ui.pmMode === "manual") ui.pmDetailsOpen = true;
+        syncProjectModalUI();
+      });
+    });
+
+    document.querySelectorAll("#pmDomainChips [data-pm-domain]").forEach((b) => {
+      b.addEventListener("click", () => {
+        document.getElementById("pmStage").value = b.dataset.pmDomain;
+      });
+    });
+
+    document.getElementById("pmToggleDetailsBtn")?.addEventListener("click", () => {
+      if (!ui.pmDetailsOpen && !document.getElementById("pmGoal").value.trim()) {
+        const name = document.getElementById("pmName").value.trim();
+        const stage = document.getElementById("pmStage").value.trim();
+        const one = document.getElementById("pmQuickOneLiner")?.value.trim() || "";
+        const md = document.getElementById("pmReadmeText")?.value.trim() || "";
+        if (ui.pmMode === "readme" && md) applyDraftToModalFields(parseReadmeToDraft(md, name, stage));
+        else if (name || one) applyDraftToModalFields(inferProjectDraftFromInput(name, stage, one));
+      }
+      ui.pmDetailsOpen = !ui.pmDetailsOpen;
+      syncProjectModalUI();
+    });
+
+    document.getElementById("pmAutoFillQuickBtn")?.addEventListener("click", () => {
+      const name = document.getElementById("pmName").value.trim();
+      const stage = document.getElementById("pmStage").value.trim();
+      const one = document.getElementById("pmQuickOneLiner").value.trim();
+      if (!name && !one) {
+        const errEl = document.getElementById("pmFormError");
+        if (errEl) { errEl.textContent = "프로젝트 이름이나 한 줄 소개를 먼저 입력해 주세요."; errEl.classList.remove("hidden"); }
+        return;
+      }
+      const draft = inferProjectDraftFromInput(name || truncate(one, 18), stage, one);
+      applyDraftToModalFields(draft);
+      ui.pmDetailsOpen = true;
+      syncProjectModalUI();
+      showToast("한 줄 소개를 바탕으로 기준 초안을 채웠습니다.");
+    });
+
+    const handleReadmeParse = () => {
+      const md = document.getElementById("pmReadmeText").value.trim();
+      if (!md) {
+        const errEl = document.getElementById("pmFormError");
+        if (errEl) { errEl.textContent = "README 파일을 올리거나 기획 내용을 붙여넣어 주세요."; errEl.classList.remove("hidden"); }
+        return;
+      }
+      const draft = parseReadmeToDraft(md, document.getElementById("pmName").value.trim(), document.getElementById("pmStage").value.trim());
+      applyDraftToModalFields(draft);
+      ui.pmDetailsOpen = true;
+      syncProjectModalUI();
+      showToast("문서에서 목표·금지선·DB 기준을 추출했습니다.");
+    };
+
+    document.getElementById("pmExtractReadmeBtn")?.addEventListener("click", handleReadmeParse);
+    document.getElementById("pmReadmeFile")?.addEventListener("change", (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const fileLabel = document.getElementById("pmReadmeFileName");
+      if (fileLabel) fileLabel.textContent = file.name;
+      const reader = new FileReader();
+      reader.onload = () => {
+        document.getElementById("pmReadmeText").value = String(reader.result || "");
+        handleReadmeParse();
+      };
+      reader.readAsText(file, "UTF-8");
+    });
+
     document.getElementById("projectModalForm")?.addEventListener("submit", (e) => {
       e.preventDefault();
+      const errEl = document.getElementById("pmFormError");
+      if (errEl) { errEl.classList.add("hidden"); errEl.textContent = ""; }
+
+      if (ui.projectModalMode === "create") {
+        const curName = document.getElementById("pmName").value.trim();
+        const curStage = document.getElementById("pmStage").value.trim();
+        const curGoal = document.getElementById("pmGoal").value.trim();
+        const one = document.getElementById("pmQuickOneLiner")?.value.trim() || "";
+        const md = document.getElementById("pmReadmeText")?.value.trim() || "";
+
+        if (ui.pmMode === "readme" && md && !curGoal) {
+          applyDraftToModalFields(parseReadmeToDraft(md, curName, curStage));
+        } else if (ui.pmMode === "quick" && !curGoal) {
+          applyDraftToModalFields(inferProjectDraftFromInput(curName || truncate(one, 18), curStage, one));
+        }
+      }
+
       const name = document.getElementById("pmName").value.trim();
       const goal = document.getElementById("pmGoal").value.trim();
-      if (!name || !goal) return;
+      if (!name) {
+        if (errEl) { errEl.textContent = "프로젝트 이름을 입력해 주세요."; errEl.classList.remove("hidden"); }
+        document.getElementById("pmName").focus();
+        return;
+      }
+      if (!goal) {
+        if (errEl) { errEl.textContent = "핵심 목표 또는 한 줄 소개를 입력해 주세요."; errEl.classList.remove("hidden"); }
+        ui.pmDetailsOpen = true;
+        syncProjectModalUI();
+        document.getElementById("pmGoal").focus();
+        return;
+      }
 
       const stage = document.getElementById("pmStage").value.trim() || "AI+DB 프로젝트";
       const principles = document.getElementById("pmPrinciples").value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
@@ -1905,27 +2459,27 @@
       } else {
         const seq = next.nextProjectSeq || next.projects.length + 1;
         const newId = `P${seq}`;
-        next.projects.push({
+        const createdProj = {
           id: newId, code: newId, color: PROJECT_COLORS[(seq - 1) % PROJECT_COLORS.length],
           name, stage, goal,
           principles: principles.length ? principles : ["근거 없는 AI 결과 단독 노출 금지"],
           forbidden: forbidden.length ? forbidden : ["사용자 확인 없는 자동 저장 금지"],
           dbSchemaText: db, aiSpec: ai,
-          quickProposals: [{ label: "샘플 1 · AI 결과에 근거 문장 추가", title: "AI 출력에 근거 문장 강제 포함", proposer: "PM", rawText: "AI 생성 결과에 근거 문장을 함께 표시하고 확인 후 저장하자." }],
           decisions: []
-        });
+        };
+        createdProj.quickProposals = generateTopicQuickProposals(createdProj);
+        next.projects.push(createdProj);
         next.nextProjectSeq = seq + 1;
         next.activeProjectId = newId;
         saveState(next);
         closeProjectModal();
         ui.selectedNodeId = null; ui.simDraft = null;
-        showToast(`[${newId}] ${name} 생성 완료`);
+        ui.simForm.title = ""; ui.simForm.proposer = ""; ui.simForm.rawText = ""; ui.simForm.error = "";
+        showToast(`[${newId}] ${name} 서랍에 담았습니다.`);
         navigate("project");
       }
     });
 
-    document.getElementById("copyMasterPromptTopBtn")?.addEventListener("click", () => openMasterPromptModal(getActiveProject()));
-    document.getElementById("exportJsonTopBtn")?.addEventListener("click", exportJsonBackup);
     document.getElementById("resetSampleTopBtn")?.addEventListener("click", resetAllToSample);
 
     document.getElementById("closeBriefModalBtn")?.addEventListener("click", closeBriefModal);

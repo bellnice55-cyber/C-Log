@@ -24,7 +24,7 @@
           </div>
           <div>
             <h1 class="start-title">C-Log</h1>
-            <p class="start-subtitle">팀 프로젝트 변경 검토 · 맥락 로그</p>
+            <p class="start-subtitle">기획자 프로젝트 서랍 · 기능 변경 검토</p>
           </div>
         </div>
       </header>
@@ -39,8 +39,8 @@
             </span>
           </div>
           <div class="split-body">
-            <strong class="split-name">시작 안내</strong>
-            <span class="split-tag">서비스 소개 · 프로젝트 선택</span>
+            <strong class="split-name">프로젝트 서랍</strong>
+            <span class="split-tag">전체 프로젝트 · 대기 안건 보기</span>
           </div>
           <span class="split-go">열기 →</span>
         </a>
@@ -53,8 +53,8 @@
             </span>
           </div>
           <div class="split-body">
-            <strong class="split-name">프로젝트 설정</strong>
-            <span class="split-tag">기준 수정 · 결정 연결 지도</span>
+            <strong class="split-name">기준 · 금지선</strong>
+            <span class="split-tag">목표 · 절대 금지선 · 결정할 것</span>
           </div>
           <span class="split-go">열기 →</span>
         </a>
@@ -68,7 +68,7 @@
           </div>
           <div class="split-body">
             <strong class="split-name">새 기능 검토</strong>
-            <span class="split-tag">4관점 시뮬레이션 · 타협</span>
+            <span class="split-tag">4관점 시뮬레이션 · 타협 스위치</span>
           </div>
           <span class="split-go">열기 →</span>
         </a>
@@ -82,7 +82,7 @@
           </div>
           <div class="split-body">
             <strong class="split-name">결정 관리</strong>
-            <span class="split-tag">상태 수정 · 공유 문구 복사</span>
+            <span class="split-tag">대기 · 승인 · 보류 이력</span>
           </div>
           <span class="split-go">열기 →</span>
         </a>
@@ -123,13 +123,13 @@
           <span class="nav-icon" aria-hidden="true">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9L12 2L21 9V20C21 21.1 20.1 22 19 22H5C3.9 22 3 21.1 3 20V9Z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg>
           </span>
-          <span class="nav-label">시작 안내</span>
+          <span class="nav-label">프로젝트 서랍</span>
         </a>
         <a href="#project" class="nav-item" data-route="project">
           <span class="nav-icon" aria-hidden="true">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="2.5"></circle><circle cx="19" cy="6" r="2.5"></circle><circle cx="19" cy="18" r="2.5"></circle><line x1="7.3" y1="11" x2="16.7" y2="7"></line><line x1="7.3" y1="13" x2="16.7" y2="17"></line></svg>
           </span>
-          <span class="nav-label">프로젝트 설정 · 지도</span>
+          <span class="nav-label">기준 · 금지선</span>
         </a>
         <a href="#simulate" class="nav-item" data-route="simulate">
           <span class="nav-icon" aria-hidden="true">
@@ -141,7 +141,7 @@
           <span class="nav-icon" aria-hidden="true">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11L12 14L22 4"></path><path d="M21 12V19C21 20.1 20.1 21 19 21H5C3.9 21 3 20.1 3 19V5C3 3.9 3.9 3 5 3H16"></path></svg>
           </span>
-          <span class="nav-label">결정 관리 · 공유</span>
+          <span class="nav-label">결정 관리</span>
         </a>
       </nav>
 
@@ -163,11 +163,30 @@
           <strong id="breadcrumbCurrent">시작 안내</strong>
         </div>
         <div class="topbar-right">
-          <button type="button" class="btn btn-outline btn-sm" id="copyMasterPromptTopBtn">전체 AI 프롬프트</button>
-          <button type="button" class="btn btn-ghost btn-sm" id="exportJsonTopBtn">백업</button>
           <button type="button" class="btn btn-ghost btn-sm" id="resetSampleTopBtn">샘플 초기화</button>
         </div>
       </header>
+
+      <!-- 얇은 3단계 작업 흐름 바 -->
+      <nav class="step-strip" id="workflowStepStrip" aria-label="작업 단계">
+        <div class="step-strip-track">
+          <a href="#project" class="step-pill" data-step-route="project">
+            <span class="step-num">①</span>
+            <span>기준 설정</span>
+          </a>
+          <span class="step-arrow" aria-hidden="true">→</span>
+          <a href="#simulate" class="step-pill" data-step-route="simulate">
+            <span class="step-num">②</span>
+            <span>새 기능 검토</span>
+          </a>
+          <span class="step-arrow" aria-hidden="true">→</span>
+          <a href="#decisions" class="step-pill" data-step-route="decisions">
+            <span class="step-num">③</span>
+            <span>결정 공유</span>
+          </a>
+        </div>
+        <div class="step-next" id="stepStripHint"></div>
+      </nav>
 
       <div class="alert-bar alert-red hidden" id="storageWarningBanner" role="alert">
         브라우저 저장소 제한으로 새로고침 시 기록이 초기화될 수 있습니다.
@@ -205,41 +224,92 @@
         <h3 id="projectModalTitle">프로젝트 기준 수정</h3>
         <button type="button" class="icon-btn" id="closeProjModalBtn" aria-label="닫기">✕</button>
       </div>
-      <form id="projectModalForm" class="modal-body">
+      <form id="projectModalForm" class="modal-body" novalidate>
+        <div class="modal-tabs" id="pmModeTabs">
+          <button type="button" class="modal-tab active" data-pm-mode="quick">한 줄로 시작</button>
+          <button type="button" class="modal-tab" data-pm-mode="readme">README · 기획서</button>
+          <button type="button" class="modal-tab" data-pm-mode="manual">직접 입력</button>
+        </div>
+
+        <!-- 간편 입력: 한 줄 소개 -->
+        <div id="pmQuickBox" class="stack-sm">
+          <div class="field">
+            <label for="pmQuickOneLiner">무엇을 만드는 프로젝트인가요? (한 줄 소개)</label>
+            <input id="pmQuickOneLiner" class="input" type="text" placeholder="예: 대학생 팀플 일정과 회의록을 요약해 주는 AI 웹서비스" />
+          </div>
+          <div class="chip-row" id="pmDomainChips">
+            <button type="button" class="chip-btn" data-pm-domain="AI 챗봇 · 추천">AI 챗봇 · 추천</button>
+            <button type="button" class="chip-btn" data-pm-domain="일정 · 기록 관리">일정 · 기록 관리</button>
+            <button type="button" class="chip-btn" data-pm-domain="커뮤니티 · 매칭">커뮤니티 · 매칭</button>
+            <button type="button" class="chip-btn" data-pm-domain="예약 · 결제">예약 · 결제</button>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-outline btn-sm" id="pmAutoFillQuickBtn">입력 내용으로 기준 초안 채우기 ↓</button>
+            <span class="muted-sm">이름 + 한 줄만 적고 바로 생성해도 됩니다.</span>
+          </div>
+        </div>
+
+        <!-- README / 기획서 파일 또는 텍스트 -->
+        <div id="pmReadmeBox" class="stack-sm hidden">
+          <div class="readme-upload-row">
+            <label class="btn btn-outline btn-sm" for="pmReadmeFile" style="cursor:pointer;">README(.md / .txt) 파일 선택</label>
+            <input id="pmReadmeFile" type="file" accept=".md,.txt,.markdown" class="hidden" />
+            <span class="muted-sm" id="pmReadmeFileName">선택된 파일 없음</span>
+          </div>
+          <div class="field">
+            <label for="pmReadmeText">또는 README · 노션 기획 내용 붙여넣기</label>
+            <textarea id="pmReadmeText" class="textarea" rows="5" placeholder="# 프로젝트명&#10;핵심 목표와 원칙, 금지할 기능, DB/AI 구성을 붙여넣으면 자동으로 정리합니다."></textarea>
+          </div>
+          <div>
+            <button type="button" class="btn btn-outline btn-sm" id="pmExtractReadmeBtn">문서에서 기준 자동 추출 ↓</button>
+          </div>
+        </div>
+
         <div class="form-row-2">
           <div class="field">
             <label for="pmName">프로젝트 이름</label>
-            <input id="pmName" class="input" type="text" required />
+            <input id="pmName" class="input" type="text" placeholder="예: 캠퍼스 일정 도우미" />
           </div>
           <div class="field">
             <label for="pmStage">분류</label>
-            <input id="pmStage" class="input" type="text" placeholder="예: 캡스톤 · AI+DB" />
+            <input id="pmStage" class="input" type="text" placeholder="예: MVP 기획 · AI+DB" />
           </div>
         </div>
-        <div class="field">
-          <label for="pmGoal">핵심 목표</label>
-          <input id="pmGoal" class="input" type="text" required />
+
+        <div id="pmDetailsToggleRow" class="pm-details-toggle">
+          <span class="muted-sm" id="pmDraftStatusText">자동 생성 기준은 생성 후에도 언제든 수정할 수 있습니다.</span>
+          <button type="button" class="btn btn-ghost btn-sm" id="pmToggleDetailsBtn">상세 기준 보기/수정</button>
         </div>
-        <div class="form-row-2">
+
+        <div id="pmStructuredWrap" class="stack-sm">
           <div class="field">
-            <label for="pmPrinciples">기획 원칙 (줄바꿈 구분)</label>
-            <textarea id="pmPrinciples" class="textarea" rows="3"></textarea>
+            <label for="pmGoal">핵심 목표</label>
+            <input id="pmGoal" class="input" type="text" placeholder="프로젝트가 해결하려는 핵심 목적 1줄" />
           </div>
-          <div class="field">
-            <label for="pmForbidden">금지선 (줄바꿈 구분)</label>
-            <textarea id="pmForbidden" class="textarea" rows="3"></textarea>
+          <div class="form-row-2">
+            <div class="field">
+              <label for="pmPrinciples">기획 원칙 (줄바꿈 구분)</label>
+              <textarea id="pmPrinciples" class="textarea" rows="3"></textarea>
+            </div>
+            <div class="field">
+              <label for="pmForbidden">금지선 (줄바꿈 구분)</label>
+              <textarea id="pmForbidden" class="textarea" rows="3"></textarea>
+            </div>
+          </div>
+          <div class="form-row-2">
+            <div class="field">
+              <label for="pmDb">DB 테이블 기준</label>
+              <textarea id="pmDb" class="textarea" rows="3" style="font-family:ui-monospace,monospace;font-size:12px;"></textarea>
+            </div>
+            <div class="field">
+              <label for="pmAi">AI 입출력 기준</label>
+              <textarea id="pmAi" class="textarea" rows="3"></textarea>
+            </div>
           </div>
         </div>
-        <div class="form-row-2">
-          <div class="field">
-            <label for="pmDb">DB 테이블 기준</label>
-            <textarea id="pmDb" class="textarea" rows="3" style="font-family:ui-monospace,monospace;font-size:12px;"></textarea>
-          </div>
-          <div class="field">
-            <label for="pmAi">AI 입출력 기준</label>
-            <textarea id="pmAi" class="textarea" rows="3"></textarea>
-          </div>
-        </div>
+
+        <div class="alert-bar alert-red hidden" id="pmFormError" role="alert"></div>
+
         <div class="modal-footer" style="padding:12px 0 0;border-top:1px solid var(--border-light);">
           <button type="button" class="btn btn-ghost" id="closeProjModalBtn2">취소</button>
           <button type="submit" class="btn btn-primary" id="pmSubmitBtn">저장</button>
