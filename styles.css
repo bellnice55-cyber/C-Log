@@ -382,6 +382,13 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
 .nav-icon { display: flex; align-items: center; flex-shrink: 0; }
 .nav-label { white-space: nowrap; }
 
+.sidebar-reset-wrap {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ink-soft);
+}
+.sidebar-reset-btn { width: 100%; }
+
 .sidebar-footer {
   padding-top: 12px;
   border-top: 1px solid var(--ink-soft);
@@ -439,6 +446,39 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
   border-radius: 50%;
   display: inline-block;
   background: var(--blue);
+  flex-shrink: 0;
+}
+
+.topbar-project-select {
+  background: var(--canvas);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  max-width: 280px;
+}
+.topbar-project-select:focus { outline: 2px solid var(--blue); }
+
+.graph-detail-box {
+  margin-top: 12px;
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--white);
+  padding: 13px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.graph-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .topbar-right { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
@@ -641,7 +681,7 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
 
 .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
-.grid-project { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.grid-project { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
 .grid-sim { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.4fr); gap: 16px; align-items: start; }
 
 /* Opening Page (#intro) */
@@ -858,6 +898,30 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
   font-weight: 700;
   color: var(--ink);
   word-break: keep-all;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.forbidden-del-btn {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--white);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.forbidden-del-btn:hover {
+  border-color: var(--red);
+  color: var(--red);
 }
 
 .pending-spotlight {
@@ -935,8 +999,13 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
 
 .causal-svg { width: 100%; height: auto; display: block; }
 .svg-node { cursor: pointer; }
-.svg-node.dimmed { opacity: 0.26; }
-.svg-edge.dimmed { opacity: 0.14; }
+.svg-node.dimmed { opacity: 0.24; }
+.svg-edge.dimmed { opacity: 0.12; }
+
+.dec-search-wrap {
+  width: 100%;
+  max-width: 420px;
+}
 
 .info-block {
   background: var(--canvas);
@@ -1265,6 +1334,37 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
 }
 .toast.toast-warn { border-left-color: var(--red); }
 
+.version-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.version-row {
+  background: var(--canvas);
+  border: 1px solid var(--border-light);
+  border-radius: 8px;
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.version-row-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.version-row-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 2px;
+}
+
 /* ==========================================================================
    Responsive (Tablet & 375px Mobile — ZERO Horizontal Overflow)
    ========================================================================== */
@@ -1308,6 +1408,10 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
     gap: 5px;
     margin-top: 8px;
   }
+  .sidebar-reset-wrap {
+    margin-top: 8px;
+    padding-top: 8px;
+  }
 
   .nav-item {
     padding: 7px 8px;
@@ -1318,6 +1422,7 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
   }
 
   .topbar { position: static; padding: 10px 14px; }
+  .topbar-project-select { max-width: 190px; font-size: 12px; }
   .step-strip { padding: 7px 14px; }
   .content { padding: 14px 14px 30px; }
   .app-footer { padding: 12px 14px; }

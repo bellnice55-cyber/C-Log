@@ -350,6 +350,53 @@
   const clone = (o) => JSON.parse(JSON.stringify(o));
   const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, Math.round(n)));
 
+  function createSnapshotPayload(project) {
+    return {
+      name: project.name,
+      stage: project.stage,
+      goal: project.goal,
+      principles: clone(project.principles || []),
+      forbidden: clone(project.forbidden || []),
+      dbSchemaText: project.dbSchemaText || "",
+      aiSpec: project.aiSpec || "",
+      decisions: clone(project.decisions || [])
+    };
+  }
+
+  function ensureProjectVersions(project) {
+    if (!project) return;
+    if (!Array.isArray(project.versions) || project.versions.length === 0) {
+      project.versions = [
+        {
+          ver: "v1",
+          at: "초기 기준",
+          action: "최초 기준 등록",
+          detail: `원칙 ${(project.principles || []).length} · 금지선 ${(project.forbidden || []).length} · 결정 ${(project.decisions || []).length}건`,
+          snapshot: createSnapshotPayload(project)
+        }
+      ];
+      project.nextVerSeq = 2;
+    } else if (!project.nextVerSeq) {
+      project.nextVerSeq = project.versions.length + 1;
+    }
+  }
+
+  function recordProjectVersion(project, action, detail) {
+    ensureProjectVersions(project);
+    const num = project.nextVerSeq || project.versions.length + 1;
+    project.nextVerSeq = num + 1;
+    project.versions.push({
+      ver: `v${num}`,
+      at: formatNow(),
+      action: action || "프로젝트 수정",
+      detail: detail || "",
+      snapshot: createSnapshotPayload(project)
+    });
+    if (project.versions.length > 20) {
+      project.versions = [project.versions[0], ...project.versions.slice(-19)];
+    }
+  }
+
   function loadState() {
     try {
       window.localStorage.setItem("__clog_test__", "1");
@@ -358,12 +405,16 @@
       const raw = window.localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (parsed && Array.isArray(parsed.projects) && parsed.projects.length) return parsed;
+        if (parsed && Array.isArray(parsed.projects) && parsed.projects.length) {
+          parsed.projects.forEach(ensureProjectVersions);
+          return parsed;
+        }
       }
     } catch (e) {
       storageAvailable = false;
     }
     const init = createInitialState();
+    init.projects.forEach(ensureProjectVersions);
     saveState(init);
     return init;
   }
@@ -843,6 +894,8 @@
       manualSchemaOverride: null,
       saveStatus: conflicts.some((c) => c.type === "forbidden") && baseScores.tech < 40 ? "deferred" : "approved",
       deferTiming: DEFER_TIMING_OPTIONS[0],
+      deferTimingSelect: DEFER_TIMING_OPTIONS[0],
+      deferTimingCustom: "",
       decisionReason: ""
     };
   }
@@ -963,6 +1016,49 @@
   // --------------------------------------------------------------------------
   // Flat 6-Color SVG Renderers
   // --------------------------------------------------------------------------
+  function wrapSvgLines(text, maxUnits, maxLines) {
+    const words = String(text || "").trim().split(/\s+/).filter(Boolean);
+    const charUnits = (ch) => (/[\u3131-\uD79D\u4E00-\u9FFF\u3040-\u30FF]/.test(ch) ? 2 : /[A-Z]/.test(ch) ? 1.3 : 1.05);
+    const wordUnits = (s) => Array.from(s).reduce((sum, ch) => sum + charUnits(ch), 0);
+    const lines = [];
+    let cur = "";
+    let units = 0;
+
+    for (const w of words) {
+      const wUnits = wordUnits(w);
+      const joinUnits = cur ? 1.05 + wUnits : wUnits;
+      if (cur && units + joinUnits > maxUnits) {
+        if (lines.length === maxLines - 1) {
+          lines.push(cur.slice(0, Math.max(1, cur.length - 1)) + "…");
+          return lines;
+        }
+        lines.push(cur);
+        cur = w;
+        units = wUnits;
+      } else {
+        cur = cur ? `${cur} ${w}` : w;
+        units += joinUnits;
+      }
+      while (units > maxUnits) {
+        let cut = "", cu = 0, idx = 0;
+        for (const ch of cur) {
+          const u = charUnits(ch);
+          if (cu + u > maxUnits) break;
+          cut += ch; cu += u; idx += 1;
+        }
+        if (lines.length === maxLines - 1) {
+          lines.push(cut.slice(0, Math.max(1, cut.length - 1)) + "…");
+          return lines;
+        }
+        lines.push(cut);
+        cur = Array.from(cur).slice(idx).join("");
+        units = wordUnits(cur);
+      }
+    }
+    if (cur) lines.push(cur);
+    return lines.length ? lines : [""];
+  }
+
   function buildCausalGraphSvg(project, selectedNodeId) {
     const principles = (project.principles || []).slice(0, 3);
     const decisions = (project.decisions || []).slice(0, 4);
@@ -970,15 +1066,15 @@
 
     const nodes = [];
     const edges = [];
-    const colX = { p: 14, d: 266, f: 522 };
-    const colW = { p: 222, d: 226, f: 224 };
-    const nodeH = 54;
+    const colX = { p: 10, d: 276, f: 556 };
+    const colW = { p: 244, d: 256, f: 252 };
+    const nodeH = 74;
     const gapY = 14;
 
     principles.forEach((txt, i) => {
       nodes.push({
         id: `P_${i}`, type: "principle", x: colX.p, y: 38 + i * (nodeH + gapY), w: colW.p, h: nodeH,
-        tag: `원칙 ${i + 1}`, title: truncate(txt, 16), fullText: txt, accent: "#0F766E"
+        tag: `원칙 ${i + 1}`, lines: wrapSvgLines(txt, 38, 3), fullText: txt, accent: "#0F766E"
       });
     });
 
@@ -986,7 +1082,7 @@
       const st = STATUS_META[dec.status] || STATUS_META.pending;
       nodes.push({
         id: dec.id, type: "decision", x: colX.d, y: 38 + i * (nodeH + gapY), w: colW.d, h: nodeH,
-        tag: `${dec.id} · ${st.label}`, title: truncate(dec.title, 16), decision: dec, accent: st.accent
+        tag: `${dec.id} · ${st.label}`, lines: wrapSvgLines(dec.title, 40, 3), decision: dec, accent: st.accent
       });
       const pIdx = dec.linkedPrincipleIdx >= 0 && dec.linkedPrincipleIdx < principles.length ? dec.linkedPrincipleIdx : 0;
       if (principles.length) edges.push({ from: `P_${pIdx}`, to: dec.id, kind: "align" });
@@ -1000,17 +1096,39 @@
     forbiddens.forEach((txt, i) => {
       nodes.push({
         id: `F_${i}`, type: "forbidden", x: colX.f, y: 38 + i * (nodeH + gapY), w: colW.f, h: nodeH,
-        tag: `금지선 ${i + 1}`, title: truncate(txt, 16), fullText: txt, accent: "#DC2626"
+        tag: `금지선 ${i + 1}`, lines: wrapSvgLines(txt, 38, 3), fullText: txt, accent: "#DC2626"
       });
     });
 
     const connected = new Set();
+    const hiEdges = new Set();
     if (selectedNodeId) {
       connected.add(selectedNodeId);
-      edges.forEach((e) => {
-        if (e.from === selectedNodeId) connected.add(e.to);
-        if (e.to === selectedNodeId) connected.add(e.from);
-      });
+      if (selectedNodeId.startsWith("P_")) {
+        const mid = new Set();
+        edges.forEach((e, idx) => {
+          if (e.from === selectedNodeId) { mid.add(e.to); connected.add(e.to); hiEdges.add(idx); }
+        });
+        edges.forEach((e, idx) => {
+          if (mid.has(e.from)) { connected.add(e.to); hiEdges.add(idx); }
+        });
+      } else if (selectedNodeId.startsWith("F_")) {
+        const mid = new Set();
+        edges.forEach((e, idx) => {
+          if (e.to === selectedNodeId) { mid.add(e.from); connected.add(e.from); hiEdges.add(idx); }
+        });
+        edges.forEach((e, idx) => {
+          if (mid.has(e.to)) { connected.add(e.from); hiEdges.add(idx); }
+        });
+      } else {
+        edges.forEach((e, idx) => {
+          if (e.from === selectedNodeId || e.to === selectedNodeId) {
+            connected.add(e.from);
+            connected.add(e.to);
+            hiEdges.add(idx);
+          }
+        });
+      }
     }
 
     const maxRows = Math.max(principles.length, decisions.length, forbiddens.length, 2);
@@ -1019,26 +1137,29 @@
     nodes.forEach((n) => (nodeMap[n.id] = n));
 
     const edgeSvg = edges
-      .map((e) => {
+      .map((e, idx) => {
         const a = nodeMap[e.from], b = nodeMap[e.to];
         if (!a || !b) return "";
         const x1 = a.x + a.w, y1 = a.y + a.h / 2, x2 = b.x, y2 = b.y + b.h / 2, cx = (x1 + x2) / 2;
-        const hi = !selectedNodeId || e.from === selectedNodeId || e.to === selectedNodeId;
+        const hi = !selectedNodeId || hiEdges.has(idx);
         const col = e.kind === "guard" ? "#DC2626" : "#2563EB";
-        return `<path class="svg-edge ${hi ? "" : "dimmed"}" d="M ${x1} ${y1} C ${cx} ${y1}, ${cx} ${y2}, ${x2} ${y2}" fill="none" stroke="${col}" stroke-width="${hi && selectedNodeId ? 2.4 : 1.6}" ${e.kind === "guard" ? 'stroke-dasharray="5 3"' : ""} />`;
+        return `<path class="svg-edge ${hi ? "" : "dimmed"}" d="M ${x1} ${y1} C ${cx} ${y1}, ${cx} ${y2}, ${x2} ${y2}" fill="none" stroke="${col}" stroke-width="${hi && selectedNodeId ? 2.8 : 2}" ${e.kind === "guard" ? 'stroke-dasharray="5 3"' : ""} />`;
       })
       .join("");
 
     const nodeSvg = nodes
       .map((n) => {
         const isSel = selectedNodeId === n.id;
+        const isCon = !selectedNodeId || connected.has(n.id);
         const dim = selectedNodeId && !connected.has(n.id);
+        const textSvg = (n.lines || [])
+          .map((line, li) => `<text x="${n.x + 12}" y="${n.y + 34 + li * 15}" font-size="11" font-weight="700" fill="#111827">${escapeHtml(line)}</text>`)
+          .join("");
         return `
           <g class="svg-node ${dim ? "dimmed" : ""}" data-graph-node="${escapeHtml(n.id)}" role="button" tabindex="0">
-            <rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="7" fill="#FFFFFF" stroke="${isSel ? n.accent : "#D1D5DB"}" stroke-width="${isSel ? 2.4 : 1.2}" />
-            <rect x="${n.x}" y="${n.y}" width="5" height="${n.h}" rx="2" fill="${n.accent}" />
-            <text x="${n.x + 14}" y="${n.y + 19}" font-size="10.5" font-weight="800" fill="${n.accent}">${escapeHtml(n.tag)}</text>
-            <text x="${n.x + 14}" y="${n.y + 38}" font-size="11.5" font-weight="700" fill="#111827">${escapeHtml(n.title)}</text>
+            <rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="7" fill="#FFFFFF" stroke="${isCon ? n.accent : "#D1D5DB"}" stroke-width="${isSel ? 2.8 : isCon ? 2 : 1.2}" />
+            <text x="${n.x + 12}" y="${n.y + 18}" font-size="10.5" font-weight="800" fill="${n.accent}">${escapeHtml(n.tag)}</text>
+            ${textSvg}
           </g>
         `;
       })
@@ -1046,20 +1167,21 @@
 
     return {
       svg: `
-        <svg class="causal-svg" viewBox="0 0 760 ${svgH}" aria-label="결정 연결 지도">
-          <text x="14" y="21" font-size="11.5" font-weight="800" fill="#0F766E">기획 원칙</text>
-          <text x="266" y="21" font-size="11.5" font-weight="800" fill="#111827">등록된 결정</text>
-          <text x="522" y="21" font-size="11.5" font-weight="800" fill="#DC2626">금지선</text>
+        <svg class="causal-svg" viewBox="0 0 820 ${svgH}" aria-label="결정 연결 지도">
+          <text x="10" y="21" font-size="11.5" font-weight="800" fill="#0F766E">기획 원칙</text>
+          <text x="276" y="21" font-size="11.5" font-weight="800" fill="#111827">등록된 결정</text>
+          <text x="556" y="21" font-size="11.5" font-weight="800" fill="#DC2626">금지선</text>
           ${edgeSvg}
           ${nodeSvg}
         </svg>
       `,
       nodes,
-      nodeMap
+      nodeMap,
+      edges
     };
   }
 
-  function buildRadarSvg(baseScores, finalScores) {
+  function buildRadarSvg(baseScores, finalScores, hasLevers) {
     const cx = 170, cy = 136, R = 84;
     const pt = (val, deg) => {
       const rad = ((deg - 90) * Math.PI) / 180;
@@ -1070,30 +1192,36 @@
     const rings = [25, 50, 75, 100]
       .map((p) => `<polygon points="${[pt(p, 0), pt(p, 90), pt(p, 180), pt(p, 270)].join(" ")}" fill="none" stroke="#E5E7EB" stroke-width="1" />`)
       .join("");
+    const activeScores = hasLevers ? finalScores : baseScores;
+    const dotColor = hasLevers ? "#2563EB" : "#DC2626";
     const dots = [
-      { v: finalScores.user, a: 0 }, { v: finalScores.tech, a: 90 },
-      { v: finalScores.ai, a: 180 }, { v: finalScores.collab, a: 270 }
+      { v: activeScores.user, a: 0 }, { v: activeScores.tech, a: 90 },
+      { v: activeScores.ai, a: 180 }, { v: activeScores.collab, a: 270 }
     ]
       .map((d) => {
         const [x, y] = pt(d.v, d.a).split(",");
-        return `<circle cx="${x}" cy="${y}" r="4.2" fill="#2563EB" stroke="#FFFFFF" stroke-width="1.5" />`;
+        return `<circle cx="${x}" cy="${y}" r="4.2" fill="${dotColor}" stroke="#FFFFFF" stroke-width="1.5" />`;
       })
       .join("");
+
+    const polygonsHtml = hasLevers
+      ? `<polygon points="${poly(baseScores)}" fill="none" stroke="#DC2626" stroke-width="2" stroke-dasharray="5 3" />
+         <polygon points="${poly(finalScores)}" fill="rgba(37,99,235,0.12)" stroke="#2563EB" stroke-width="2.5" />`
+      : `<polygon points="${poly(baseScores)}" fill="rgba(220,38,38,0.10)" stroke="#DC2626" stroke-width="2.5" />`;
 
     return `
       <svg class="radar-svg" viewBox="0 0 340 272" aria-label="4관점 레이더">
         ${rings}
         <line x1="${cx}" y1="${cy - R}" x2="${cx}" y2="${cy + R}" stroke="#D1D5DB" stroke-width="1" />
         <line x1="${cx - R}" y1="${cy}" x2="${cx + R}" y2="${cy}" stroke="#D1D5DB" stroke-width="1" />
-        <polygon points="${poly(baseScores)}" fill="none" stroke="#DC2626" stroke-width="2" stroke-dasharray="5 3" />
-        <polygon points="${poly(finalScores)}" fill="rgba(37,99,235,0.12)" stroke="#2563EB" stroke-width="2.5" />
+        ${polygonsHtml}
         ${dots}
-        <text x="${cx}" y="24" text-anchor="middle" font-size="11.5" font-weight="800" fill="#111827">사용자 가치 (${finalScores.user})</text>
+        <text x="${cx}" y="24" text-anchor="middle" font-size="11.5" font-weight="800" fill="#111827">사용자 가치 (${activeScores.user})</text>
         <text x="${cx + R + 9}" y="${cy + 3}" text-anchor="start" font-size="11" font-weight="800" fill="#111827">DB·기술</text>
-        <text x="${cx + R + 9}" y="${cy + 17}" text-anchor="start" font-size="10.5" font-weight="700" fill="#2563EB">(${finalScores.tech})</text>
-        <text x="${cx}" y="256" text-anchor="middle" font-size="11.5" font-weight="800" fill="#111827">AI 신뢰 (${finalScores.ai})</text>
+        <text x="${cx + R + 9}" y="${cy + 17}" text-anchor="start" font-size="10.5" font-weight="700" fill="${dotColor}">(${activeScores.tech})</text>
+        <text x="${cx}" y="256" text-anchor="middle" font-size="11.5" font-weight="800" fill="#111827">AI 신뢰 (${activeScores.ai})</text>
         <text x="${cx - R - 9}" y="${cy + 3}" text-anchor="end" font-size="11" font-weight="800" fill="#111827">협업 효율</text>
-        <text x="${cx - R - 9}" y="${cy + 17}" text-anchor="end" font-size="10.5" font-weight="700" fill="#2563EB">(${finalScores.collab})</text>
+        <text x="${cx - R - 9}" y="${cy + 17}" text-anchor="end" font-size="10.5" font-weight="700" fill="${dotColor}">(${activeScores.collab})</text>
       </svg>
     `;
   }
@@ -1131,8 +1259,6 @@
     }
     const dot = document.getElementById("topbarProjectDot");
     if (dot) dot.style.background = p.color;
-    const pname = document.getElementById("topbarProjectName");
-    if (pname) pname.textContent = `[${p.code}] ${p.name}`;
   }
 
   function renderApp() {
@@ -1153,6 +1279,11 @@
     syncShell();
     updateStorageUI();
 
+    const isIntro = ui.route === "intro";
+    document.getElementById("topbarProjectDot")?.classList.toggle("hidden", isIntro);
+    document.getElementById("projectSwitcher")?.classList.toggle("hidden", isIntro);
+    document.getElementById("topbarBreadSep")?.classList.toggle("hidden", isIntro);
+
     document.querySelectorAll("#mainNav .nav-item").forEach((el) => {
       el.classList.toggle("active", el.dataset.route === ui.route);
     });
@@ -1169,7 +1300,7 @@
         intro: `<a href="#project" class="step-next-link">① 기준 설정부터 시작 →</a>`,
         project: `<a href="#simulate" class="step-next-link">다음: ② 새 기능 검토 →</a>`,
         simulate: `<a href="#decisions" class="step-next-link">다음: ③ 결정 공유 →</a>`,
-        decisions: `<a href="#simulate" class="step-next-link">+ 새 기능 다시 검토 →</a>`
+        decisions: ""
       };
       hintEl.innerHTML = hints[ui.route] || "";
     }
@@ -1206,13 +1337,11 @@
           <span class="intro-tag">PLANNER PROJECT DRAWER</span>
           <h1>프로젝트 서랍 (${state.projects.length}개)</h1>
           <p>
-            여러 프로젝트의 <strong>핵심 목표 · 절대 금지선 · 결정할 사항</strong>을 한눈에 보관합니다.
+            여러 프로젝트의 <strong>핵심 목표 · 절대 금지선 · 결정할 사항</strong>을 한눈에 보관합니다.<br />
             전체 <strong>결정 대기 ${totalPending}건</strong> · 보류 ${totalDeferred}건 · 확정/완료 ${totalDone}건
           </p>
           <div class="intro-actions">
             <button type="button" class="btn btn-primary" id="introNewProjBtn">+ 새 프로젝트 담기</button>
-            <button type="button" class="btn btn-on-dark" data-go="project">[${escapeHtml(active.code)}] 기준 · 금지선 열기 →</button>
-            <button type="button" class="btn btn-on-dark" data-go="simulate">새 기능 검토하기</button>
           </div>
         </section>
 
@@ -1267,7 +1396,7 @@
                     <div class="drawer-pending-line">${statusSummaryHtml}</div>
 
                     <div class="drawer-foot">
-                      <span class="muted-sm">전체 ${decs.length}건 · 보류 ${deferredCount}건</span>
+                      <span class="muted-sm">${escapeHtml(((p.versions && p.versions[p.versions.length - 1]) || { ver: "v1" }).ver)} · 전체 ${decs.length}건 · 보류 ${deferredCount}건</span>
                       <div style="display:flex;gap:6px;">
                         ${canDelete ? `<button type="button" class="btn btn-danger btn-sm" data-delete-proj="${escapeHtml(p.id)}">삭제</button>` : ""}
                         <button type="button" class="btn ${isCur ? "btn-primary" : "btn-outline"} btn-sm" data-pick-proj="${escapeHtml(p.id)}">서랍 열기 →</button>
@@ -1279,59 +1408,87 @@
               .join("")}
           </div>
         </section>
-
-        <!-- 사용 흐름 요약 3카드 -->
-        <section class="grid-3" aria-label="작업 순서">
-          <div class="guide-card">
-            <span class="guide-step">① 기준 · 금지선 확인</span>
-            <h2>잊지 말아야 할 기준</h2>
-            <p>프로젝트를 열면 핵심 목표, 절대 금지선, 아직 결정되지 않은 검토 안건을 바로 확인합니다.</p>
-          </div>
-          <div class="guide-card">
-            <span class="guide-step">② 새 기능 검토</span>
-            <h2>4관점 점수 · 타협</h2>
-            <p>새 아이디어가 들어오면 4관점 점수와 금지선 충돌 여부를 따지고 타협 스위치로 현실안을 고릅니다.</p>
-          </div>
-          <div class="guide-card">
-            <span class="guide-step">③ 결정 보관</span>
-            <h2>채택 · 보류 이력 축적</h2>
-            <p>검토 결과를 대기·승인·보류로 기록해 다음 회의나 다음 버전 때 헷갈리지 않게 꺼내 봅니다.</p>
-          </div>
-        </section>
       </div>
     `;
   }
 
   // --------------------------------------------------------------------------
-  // Page 2: #project — 기준 · 눈에 띄는 금지선 · 결정할 사항 · 연결 지도
+  // Page 2: #project — 기준 · 눈에 띄는 금지선 · 결정 연결 지도
   // --------------------------------------------------------------------------
+  function renderCausalDetailBox(selNode, graph) {
+    if (!selNode) return "";
+    const linked = (graph.edges || [])
+      .filter((e) => e.from === selNode.id || e.to === selNode.id)
+      .map((e) => graph.nodeMap[e.from === selNode.id ? e.to : e.from])
+      .filter(Boolean);
+
+    if (selNode.type === "principle" || selNode.type === "forbidden") {
+      const isForbidden = selNode.type === "forbidden";
+      return `
+        <div class="graph-detail-box" id="graphDetailBox" style="border-color:${isForbidden ? "var(--red)" : "var(--teal)"};">
+          <div class="graph-detail-head">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span class="badge ${isForbidden ? "badge-red" : "badge-teal"}">${escapeHtml(selNode.tag)}</span>
+              <span class="muted-sm">연결된 결정 ${linked.length}건</span>
+            </div>
+            <button type="button" class="btn btn-ghost btn-sm" id="clearGraphSelBtn2">닫기</button>
+          </div>
+          <strong style="font-size:14.5px;word-break:keep-all;">${escapeHtml(selNode.fullText)}</strong>
+          ${
+            linked.length
+              ? `<div class="muted-sm">연결: ${linked.map((n) => `[${escapeHtml(n.tag)}] ${escapeHtml(n.decision ? n.decision.title : n.fullText)}`).join(" · ")}</div>`
+              : `<div class="muted-sm">현재 연결된 결정이 없습니다.</div>`
+          }
+        </div>
+      `;
+    }
+
+    const d = selNode.decision;
+    const st = STATUS_META[d.status] || STATUS_META.pending;
+    return `
+      <div class="graph-detail-box" id="graphDetailBox" style="border-color:${st.accent};">
+        <div class="graph-detail-head">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span class="badge badge-gray" style="font-family:ui-monospace,monospace;">${escapeHtml(d.id)}</span>
+            <span class="badge ${st.badgeClass}">${st.label}</span>
+            ${d.deferTiming ? `<span class="badge badge-red">추후: ${escapeHtml(d.deferTiming)}</span>` : ""}
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" id="clearGraphSelBtn2">닫기</button>
+        </div>
+        <strong style="font-size:15px;word-break:keep-all;">${escapeHtml(d.title)}</strong>
+        <p class="muted-sm" style="margin:0;word-break:keep-all;"><strong>결정 사유:</strong> ${escapeHtml(d.decisionReason || d.summary)}</p>
+        <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:12.5px;">
+          <span>사용자 가치 <strong>${d.finalScores.user}</strong></span>
+          <span>DB·기술 <strong>${d.finalScores.tech}</strong></span>
+          <span>AI 신뢰 <strong>${d.finalScores.ai}</strong></span>
+          <span>협업 효율 <strong>${d.finalScores.collab}</strong></span>
+        </div>
+        <div class="muted-sm"><strong>DB · AI 영향:</strong> ${escapeHtml(d.affectedDb)} · ${escapeHtml(d.affectedAi)}</div>
+      </div>
+    `;
+  }
+
   function renderProjectView() {
     const p = getActiveProject();
     const tables = parseDbSchema(p.dbSchemaText);
     const decs = p.decisions || [];
-    const pendingList = decs.filter((d) => d.status === "pending");
-    const deferredList = decs.filter((d) => d.status === "deferred");
 
     const validIds = [
       ...(p.principles || []).map((_, i) => `P_${i}`),
       ...decs.map((d) => d.id),
       ...(p.forbidden || []).map((_, i) => `F_${i}`)
     ];
-    if (!ui.selectedNodeId || !validIds.includes(ui.selectedNodeId)) {
-      ui.selectedNodeId = decs[0] ? decs[0].id : validIds[0] || null;
+    if (ui.selectedNodeId && !validIds.includes(ui.selectedNodeId)) {
+      ui.selectedNodeId = null;
     }
 
     const graph = buildCausalGraphSvg(p, ui.selectedNodeId);
-    const selNode = graph.nodeMap[ui.selectedNodeId] || graph.nodes[0] || null;
+    const selNode = ui.selectedNodeId ? graph.nodeMap[ui.selectedNodeId] || null : null;
 
     return `
       <div class="stack-lg">
         <div class="page-bar">
           <h1>기준 · 금지선</h1>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button type="button" class="btn btn-outline" id="openEditProjectBtn">기준 · 금지선 수정</button>
-            <button type="button" class="btn btn-primary" data-go="simulate">+ 새 기능 검토</button>
-          </div>
         </div>
 
         <!-- 1. 핵심 목표 요약 -->
@@ -1360,67 +1517,22 @@
           <div class="forbidden-grid">
             ${
               (p.forbidden || []).length
-                ? (p.forbidden || []).map((x, idx) => `<div class="forbidden-item">금지 ${idx + 1}. ${escapeHtml(x)}</div>`).join("")
-                : `<div class="forbidden-item">등록된 금지선이 없습니다. 기준 수정에서 추가하세요.</div>`
+                ? (p.forbidden || [])
+                    .map(
+                      (x, idx) => `
+                        <div class="forbidden-item">
+                          <span>금지 ${idx + 1}. ${escapeHtml(x)}</span>
+                          <button type="button" class="forbidden-del-btn" data-delete-forbidden="${idx}" title="이 금지선 삭제" aria-label="금지 ${idx + 1} 삭제">✕</button>
+                        </div>
+                      `
+                    )
+                    .join("")
+                : `<div class="forbidden-item"><span>등록된 금지선이 없습니다. 금지선 수정에서 추가하세요.</span></div>`
             }
           </div>
         </section>
 
-        <!-- 3. 지금 결정 · 검토해야 할 사항 -->
-        <section class="pending-spotlight" aria-label="지금 결정해야 할 사항">
-          <div class="card-head" style="margin-bottom:0;">
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-              <h2 class="card-title">지금 결정 · 검토할 사항</h2>
-              <span class="badge ${pendingList.length ? "badge-red" : "badge-teal"}">검토 대기 ${pendingList.length}건</span>
-              <span class="badge badge-gray">보류 ${deferredList.length}건</span>
-            </div>
-            <button type="button" class="btn btn-outline btn-sm" data-go="decisions">전체 결정 관리 →</button>
-          </div>
-
-          ${
-            pendingList.length > 0
-              ? `<div class="stack-sm">
-                  ${pendingList
-                    .map(
-                      (d) => `
-                        <div class="pending-row">
-                          <div class="pending-row-main">
-                            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:3px;">
-                              <span class="badge badge-gray" style="font-family:ui-monospace,monospace;">${escapeHtml(d.id)}</span>
-                              <span class="badge ${SCHEMA_META[d.schemaChange].badgeClass}">DB: ${SCHEMA_META[d.schemaChange].label}</span>
-                            </div>
-                            <strong style="font-size:14px;display:block;">${escapeHtml(d.title)}</strong>
-                            <span class="muted-sm">${escapeHtml(d.decisionReason || d.summary)}</span>
-                          </div>
-                          <div class="pending-row-actions">
-                            <button type="button" class="btn btn-primary btn-sm" data-quick-status="${escapeHtml(d.id)}" data-status-val="approved">승인</button>
-                            <button type="button" class="btn btn-danger btn-sm" data-quick-status="${escapeHtml(d.id)}" data-status-val="deferred">보류</button>
-                            <button type="button" class="btn btn-outline btn-sm" data-jump-edit-dec="${escapeHtml(d.id)}">상세</button>
-                          </div>
-                        </div>
-                      `
-                    )
-                    .join("")}
-                </div>`
-              : decs.length === 0
-              ? `<div class="empty-state" style="padding:18px 14px;">
-                  <h3>아직 검토한 기능 제안이 없습니다</h3>
-                  <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:center;margin-top:8px;">
-                    <button type="button" class="btn btn-primary btn-sm" data-go="simulate">새 기능 직접 검토하기 →</button>
-                    ${(p.quickProposals || [])
-                      .slice(0, 2)
-                      .map((q, i) => `<button type="button" class="btn btn-outline btn-sm" data-quick-sim-run="${i}">${escapeHtml(q.label)}</button>`)
-                      .join("")}
-                  </div>
-                </div>`
-              : `<div class="alert-bar alert-teal" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-                  <span>현재 대기 중인 미결정 안건이 없습니다. (총 결정 ${decs.length}건 중 보류 ${deferredList.length}건)</span>
-                  <button type="button" class="btn btn-primary btn-sm" data-go="simulate">+ 새 기능 검토하기</button>
-                </div>`
-          }
-        </section>
-
-        <!-- 4. 기획 원칙 · DB · AI 기준 -->
+        <!-- 3. 기획 원칙 · DB · AI 기준 -->
         <section class="card stack-md">
           <div class="grid-2">
             <div>
@@ -1442,70 +1554,66 @@
           </div>
         </section>
 
-        <!-- 5. 결정 연결 지도 + 선택 항목 -->
+        <!-- 4. 결정 연결 지도 -->
         <section class="grid-project">
           <div class="card">
             <div class="card-head">
               <h2 class="card-title">결정 연결 지도</h2>
-              <span class="badge badge-gray">결정 ${decs.length}건</span>
+              <div style="display:flex;align-items:center;gap:6px;">
+                ${ui.selectedNodeId ? `<button type="button" class="btn btn-ghost btn-sm" id="clearGraphSelBtn">전체 강조 보기</button>` : ""}
+                <span class="badge badge-gray">결정 ${decs.length}건</span>
+              </div>
             </div>
             <div class="graph-box">${graph.svg}</div>
-          </div>
-
-          <div class="card stack-sm">
-            <div class="card-head" style="margin-bottom:2px;">
-              <h2 class="card-title">선택 항목</h2>
-              ${selNode ? `<span class="badge badge-gray">${escapeHtml(selNode.tag)}</span>` : ""}
-            </div>
-            ${renderNodeDetail(selNode)}
+            ${renderCausalDetailBox(selNode, graph)}
           </div>
         </section>
+
+        <!-- 5. 프로젝트 버전 기록 -->
+        ${renderVersionHistorySection(p)}
       </div>
     `;
   }
 
-  function renderNodeDetail(node) {
-    if (!node) return `<p class="muted-sm">항목을 선택하세요.</p>`;
+  function renderVersionHistorySection(p) {
+    ensureProjectVersions(p);
+    const versions = p.versions || [];
+    const latestVer = versions[versions.length - 1].ver;
+    const rev = [...versions].reverse();
 
-    if (node.type === "principle") {
-      return `
-        <div class="alert-bar alert-teal"><strong>${escapeHtml(node.fullText)}</strong></div>
-        <button type="button" class="btn btn-outline btn-sm" id="nodeEditRuleBtn">원칙 수정하기</button>
-      `;
-    }
-    if (node.type === "forbidden") {
-      return `
-        <div class="alert-bar alert-red"><strong>${escapeHtml(node.fullText)}</strong></div>
-        <button type="button" class="btn btn-outline btn-sm" id="nodeEditRuleBtn">금지선 수정하기</button>
-      `;
-    }
-
-    const d = node.decision;
-    const st = STATUS_META[d.status];
-    const sc = SCHEMA_META[d.schemaChange];
     return `
-      <div style="display:flex;gap:6px;flex-wrap:wrap;">
-        <span class="badge ${st.badgeClass}">${st.label}</span>
-        <span class="badge ${sc.badgeClass}">DB: ${sc.label}</span>
-      </div>
-      <strong style="font-size:15px;">${escapeHtml(d.title)}</strong>
-      <div class="info-block">
-        <h4>사유</h4>
-        <p>${escapeHtml(d.decisionReason || d.summary)}</p>
-      </div>
-      <div class="info-block">
-        <h4>4관점 점수</h4>
-        <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:4px;font-size:12.5px;">
-          <span>가치 <strong>${d.finalScores.user}</strong></span>
-          <span>기술 <strong>${d.finalScores.tech}</strong></span>
-          <span>AI 신뢰 <strong>${d.finalScores.ai}</strong></span>
-          <span>협업 <strong>${d.finalScores.collab}</strong></span>
+      <section class="card stack-sm" aria-label="버전 기록">
+        <div class="card-head" style="margin-bottom:0;">
+          <h2 class="card-title">버전 기록</h2>
+          <span class="badge badge-blue">현재 ${escapeHtml(latestVer)} · 총 ${versions.length}개</span>
         </div>
-      </div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap;">
-        <button type="button" class="btn btn-outline btn-sm" data-jump-edit-dec="${escapeHtml(d.id)}">이 결정 수정하기</button>
-        <button type="button" class="btn btn-primary btn-sm" data-open-brief="${escapeHtml(d.id)}" data-brief-tab="human">공유 문구</button>
-      </div>
+        <div class="version-list">
+          ${rev
+            .map((v, idx) => {
+              const isCurrent = idx === 0;
+              return `
+                <div class="version-row">
+                  <div class="version-row-main">
+                    <div class="version-row-meta">
+                      <span class="badge ${isCurrent ? "badge-solid-blue" : "badge-gray"}" style="font-family:ui-monospace,monospace;">${escapeHtml(v.ver)}</span>
+                      <strong style="font-size:13.5px;">${escapeHtml(v.action)}</strong>
+                      <span class="muted-sm">${escapeHtml(v.at)}</span>
+                    </div>
+                    ${v.detail ? `<div class="muted-sm">${escapeHtml(v.detail)}</div>` : ""}
+                  </div>
+                  <div>
+                    ${
+                      isCurrent
+                        ? `<span class="badge badge-teal">현재 상태</span>`
+                        : `<button type="button" class="btn btn-outline btn-sm" data-restore-ver="${escapeHtml(v.ver)}">이 버전으로 되돌리기</button>`
+                    }
+                  </div>
+                </div>
+              `;
+            })
+            .join("")}
+        </div>
+      </section>
     `;
   }
 
@@ -1522,7 +1630,6 @@
       <div class="stack-lg">
         <div class="page-bar">
           <h1>새 기능 검토</h1>
-          <span class="badge badge-blue">[${escapeHtml(p.code)}] ${escapeHtml(p.name)}</span>
         </div>
 
         <div class="grid-sim">
@@ -1562,23 +1669,6 @@
               </form>
             </div>
 
-            ${
-              draft && draft.crossMatch
-                ? `<div class="card stack-sm" style="border-color:var(--blue);">
-                    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-                      <strong style="font-size:13px;color:var(--blue);">유사 프로젝트 결정</strong>
-                      <span class="badge badge-gray">${escapeHtml(draft.crossMatch.project.code)}</span>
-                    </div>
-                    <strong style="font-size:13.5px;">${escapeHtml(draft.crossMatch.decision.title)}</strong>
-                    <p class="muted-sm">${escapeHtml(draft.crossMatch.decision.summary)}</p>
-                    ${
-                      draft.crossMatch.decision.levers && draft.crossMatch.decision.levers.length
-                        ? `<button type="button" class="btn btn-outline btn-sm" data-apply-cross-levers="${escapeHtml(draft.crossMatch.decision.levers.join(","))}">동일 타협 스위치 적용</button>`
-                        : ""
-                    }
-                  </div>`
-                : ""
-            }
           </section>
 
           <!-- 결과 영역 -->
@@ -1600,14 +1690,20 @@
     `;
   }
 
+  function resolveDeferTiming(selectVal, customVal) {
+    if (selectVal === "__custom__") return String(customVal || "").trim() || "시점 미정";
+    return selectVal || DEFER_TIMING_OPTIONS[0];
+  }
+
   function renderSimResult(draft, outcome) {
-    const sc = SCHEMA_META[outcome.schemaChange];
+    const hasLevers = outcome.activeLeverObjs.length > 0;
     const rows = [
       { label: "사용자 가치", b: draft.baseScores.user, c: outcome.scores.user, col: "#2563EB" },
-      { label: "DB·기술 안정", b: draft.baseScores.tech, c: outcome.scores.tech, col: "#0F766E" },
-      { label: "AI 신뢰", b: draft.baseScores.ai, c: outcome.scores.ai, col: "#111827" },
+      { label: "DB·기술 안정", b: draft.baseScores.tech, c: outcome.scores.tech, col: "#2563EB" },
+      { label: "AI 신뢰", b: draft.baseScores.ai, c: outcome.scores.ai, col: "#2563EB" },
       { label: "협업 효율", b: draft.baseScores.collab, c: outcome.scores.collab, col: "#2563EB" }
     ];
+    const deferSel = draft.deferTimingSelect || (DEFER_TIMING_OPTIONS.includes(draft.deferTiming) ? draft.deferTiming : "__custom__");
 
     return `
       <div class="card stack-md">
@@ -1622,7 +1718,6 @@
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
             <span class="badge badge-gray">규칙 기반 모의 판정</span>
             <span class="badge badge-solid-blue">평균 ${outcome.avg}점</span>
-            <span class="badge ${sc.badgeClass}">DB: ${sc.label}</span>
           </div>
         </div>
 
@@ -1633,10 +1728,10 @@
         <!-- 레이더 + 점수 -->
         <div class="radar-stage">
           <div class="radar-svg-wrap">
-            ${buildRadarSvg(draft.baseScores, outcome.scores)}
+            ${buildRadarSvg(draft.baseScores, outcome.scores, hasLevers)}
             <div class="radar-legend">
               <span class="legend-item"><span class="swatch" style="background:var(--red);"></span>원안</span>
-              <span class="legend-item"><span class="swatch" style="background:var(--blue);"></span>조정안</span>
+              ${hasLevers ? `<span class="legend-item"><span class="swatch" style="background:var(--blue);"></span>조정안</span>` : ""}
             </div>
           </div>
 
@@ -1644,7 +1739,7 @@
             ${rows
               .map((r) => {
                 const diff = r.c - r.b;
-                const dSpan = diff > 0 ? `<span class="delta-up">+${diff}</span>` : diff < 0 ? `<span class="delta-down">${diff}</span>` : "";
+                const dSpan = diff > 0 ? ` <span class="delta-up">(+${diff})</span>` : diff < 0 ? ` <span class="delta-down">(${diff})</span>` : "";
                 return `
                   <div class="axis-row">
                     <div class="axis-meta"><span>${r.label}</span><span>${r.b} → <strong>${r.c}</strong>${dSpan}</span></div>
@@ -1688,7 +1783,7 @@
                   <div class="lens-card">
                     <div class="lens-head">
                       <span class="lens-role">${l.role}</span>
-                      <span class="badge ${l.score >= 70 ? "badge-teal" : l.score >= 50 ? "badge-gray" : "badge-red"}">${l.score}점</span>
+                      <span class="badge ${l.score >= 50 ? "badge-teal" : "badge-red"}">${l.score}점</span>
                     </div>
                     <div class="lens-line">${escapeHtml(l.pro)}</div>
                     <div class="lens-line con">${escapeHtml(l.con)}</div>
@@ -1724,8 +1819,12 @@
           <div class="field ${draft.saveStatus === "deferred" ? "" : "hidden"}" id="simDeferTimingWrap">
             <label for="simDeferTiming">추후 반영 시점</label>
             <select id="simDeferTiming" class="select">
-              ${DEFER_TIMING_OPTIONS.map((o) => `<option value="${escapeHtml(o)}" ${draft.deferTiming === o ? "selected" : ""}>${escapeHtml(o)}</option>`).join("")}
+              ${DEFER_TIMING_OPTIONS.map((o) => `<option value="${escapeHtml(o)}" ${deferSel === o ? "selected" : ""}>${escapeHtml(o)}</option>`).join("")}
+              <option value="__custom__" ${deferSel === "__custom__" ? "selected" : ""}>직접 입력</option>
             </select>
+            <div class="${deferSel === "__custom__" ? "" : "hidden"}" id="simDeferTimingCustomWrap" style="margin-top:6px;">
+              <input id="simDeferTimingCustom" class="input" type="text" placeholder="반영 시점을 직접 입력하세요 (예: 기말 발표 이후)" value="${escapeHtml(draft.deferTimingCustom || "")}" />
+            </div>
           </div>
 
           <input id="simDecisionReason" class="input" type="text" placeholder="결정 사유 메모 (선택)" value="${escapeHtml(draft.decisionReason)}" />
@@ -1742,6 +1841,25 @@
   // --------------------------------------------------------------------------
   // Page 4: #decisions — 결정 관리 · 공유 (직관적인 [수정] 버튼!)
   // --------------------------------------------------------------------------
+  function filterDecisions(project) {
+    const f = ui.decisionsFilter;
+    return (project.decisions || []).filter((d) => {
+      if (f.status !== "all" && d.status !== f.status) return false;
+      if (f.query.trim()) {
+        const q = f.query.trim().toLowerCase();
+        if (!`${d.id} ${d.title} ${d.affectedDb} ${d.decisionReason}`.toLowerCase().includes(q)) return false;
+      }
+      return true;
+    });
+  }
+
+  function renderDecisionsListHtml(filtered) {
+    if (filtered.length === 0) {
+      return `<div class="empty-state"><h3>조건에 맞는 결정이 없습니다</h3><button type="button" class="btn btn-primary btn-sm" id="resetDecFiltersBtn">전체 보기</button></div>`;
+    }
+    return `<div class="stack-sm">${filtered.map((d) => renderDecisionItem(d)).join("")}</div>`;
+  }
+
   function renderDecisionsView() {
     const p = getActiveProject();
     const f = ui.decisionsFilter;
@@ -1755,23 +1873,12 @@
       completed: decs.filter((d) => d.status === "completed").length
     };
 
-    const filtered = decs.filter((d) => {
-      if (f.status !== "all" && d.status !== f.status) return false;
-      if (f.schema !== "all" && d.schemaChange !== f.schema) return false;
-      if (f.query.trim()) {
-        const q = f.query.trim().toLowerCase();
-        if (!`${d.id} ${d.title} ${d.affectedDb} ${d.decisionReason}`.toLowerCase().includes(q)) return false;
-      }
-      return true;
-    });
+    const filtered = filterDecisions(p);
 
     return `
       <div class="stack-lg">
         <div class="page-bar">
           <h1>결정 관리</h1>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button type="button" class="btn btn-primary" data-go="simulate">+ 새 기능 검토</button>
-          </div>
         </div>
 
         <div class="status-tabs">
@@ -1783,31 +1890,22 @@
             .join("")}
         </div>
 
-        <div class="form-row-2">
-          <select id="decSchemaFilter" class="select" aria-label="DB 스키마 필터">
-            <option value="all" ${f.schema === "all" ? "selected" : ""}>DB 영향: 전체</option>
-            <option value="none" ${f.schema === "none" ? "selected" : ""}>스키마 유지</option>
-            <option value="alter_column" ${f.schema === "alter_column" ? "selected" : ""}>컬럼 수정</option>
-            <option value="new_table" ${f.schema === "new_table" ? "selected" : ""}>테이블 신설</option>
-          </select>
+        <div class="dec-search-wrap">
           <input id="decQueryFilter" class="input" type="search" placeholder="결정 제목 · 사유 검색" value="${escapeHtml(f.query)}" />
         </div>
 
-        ${
-          filtered.length === 0
-            ? `<div class="empty-state"><h3>조건에 맞는 결정이 없습니다</h3><button type="button" class="btn btn-primary btn-sm" id="resetDecFiltersBtn">전체 보기</button></div>`
-            : `<div class="stack-sm">
-                ${filtered.map((d) => renderDecisionItem(d)).join("")}
-              </div>`
-        }
+        <div id="decisionsListContainer">
+          ${renderDecisionsListHtml(filtered)}
+        </div>
       </div>
     `;
   }
 
   function renderDecisionItem(d) {
     const st = STATUS_META[d.status];
-    const sc = SCHEMA_META[d.schemaChange];
     const isEditing = ui.editingDecisionId === d.id;
+    const isCustomDefer = Boolean(d.deferTiming) && !DEFER_TIMING_OPTIONS.includes(d.deferTiming);
+    const deferSelVal = isCustomDefer ? "__custom__" : (d.deferTiming || DEFER_TIMING_OPTIONS[0]);
 
     return `
       <article class="decision-row-card">
@@ -1816,7 +1914,6 @@
             <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:5px;">
               <span class="badge badge-gray" style="font-family:ui-monospace,monospace;">${escapeHtml(d.id)}</span>
               <span class="badge ${st.badgeClass}">${st.label}</span>
-              <span class="badge ${sc.badgeClass}">DB: ${sc.label}</span>
               ${d.status === "deferred" && d.deferTiming ? `<span class="badge badge-red">추후: ${escapeHtml(d.deferTiming)}</span>` : ""}
             </div>
             <strong style="font-size:15.5px;display:block;word-break:keep-all;">${escapeHtml(d.title)}</strong>
@@ -1860,9 +1957,13 @@
                 </div>
                 <div class="field ${d.status === "deferred" ? "" : "hidden"}" id="defWrap_${escapeHtml(d.id)}">
                   <label for="def_${escapeHtml(d.id)}">추후 반영 시점</label>
-                  <select id="def_${escapeHtml(d.id)}" class="select">
-                    ${DEFER_TIMING_OPTIONS.map((o) => `<option value="${escapeHtml(o)}" ${d.deferTiming === o ? "selected" : ""}>${escapeHtml(o)}</option>`).join("")}
+                  <select id="def_${escapeHtml(d.id)}" class="select dec-defer-sel" data-dec-id="${escapeHtml(d.id)}">
+                    ${DEFER_TIMING_OPTIONS.map((o) => `<option value="${escapeHtml(o)}" ${deferSelVal === o ? "selected" : ""}>${escapeHtml(o)}</option>`).join("")}
+                    <option value="__custom__" ${deferSelVal === "__custom__" ? "selected" : ""}>직접 입력</option>
                   </select>
+                  <div class="${deferSelVal === "__custom__" ? "" : "hidden"}" id="defCustomWrap_${escapeHtml(d.id)}" style="margin-top:6px;">
+                    <input id="defCustom_${escapeHtml(d.id)}" class="input" type="text" placeholder="반영 시점을 직접 입력하세요" value="${escapeHtml(isCustomDefer ? d.deferTiming : "")}" />
+                  </div>
                 </div>
                 <div class="field">
                   <label for="rsn_${escapeHtml(d.id)}">결정 사유</label>
@@ -1911,60 +2012,64 @@
     }
 
     if (route === "project") {
-      document.getElementById("openEditProjectBtn")?.addEventListener("click", () => openProjectModal("edit"));
       document.getElementById("openEditProjectBtn2")?.addEventListener("click", () => openProjectModal("edit"));
       document.getElementById("openEditProjectBtnForbidden")?.addEventListener("click", () => openProjectModal("edit"));
-      document.getElementById("nodeEditRuleBtn")?.addEventListener("click", () => openProjectModal("edit"));
+      document.getElementById("clearGraphSelBtn")?.addEventListener("click", () => { ui.selectedNodeId = null; renderApp(); });
+      document.getElementById("clearGraphSelBtn2")?.addEventListener("click", () => { ui.selectedNodeId = null; renderApp(); });
 
-      document.querySelectorAll("[data-quick-status]").forEach((btn) => {
+      document.querySelectorAll("[data-delete-forbidden]").forEach((btn) => {
         btn.addEventListener("click", () => {
-          const decId = btn.dataset.quickStatus;
-          const newStatus = btn.dataset.statusVal;
+          const delIdx = Number(btn.dataset.deleteForbidden);
           const next = clone(state);
           const proj = next.projects.find((x) => x.id === next.activeProjectId);
-          const dec = proj && proj.decisions.find((d) => d.id === decId);
-          if (!dec) return;
-          dec.status = newStatus;
-          dec.updatedAt = formatNow();
-          if (newStatus === "deferred" && !dec.deferTiming) dec.deferTiming = DEFER_TIMING_OPTIONS[0];
+          if (!proj || !Array.isArray(proj.forbidden) || delIdx < 0 || delIdx >= proj.forbidden.length) return;
+          proj.forbidden.splice(delIdx, 1);
+          (proj.decisions || []).forEach((d) => {
+            if (d.linkedForbiddenIdx === delIdx) d.linkedForbiddenIdx = -1;
+            else if (d.linkedForbiddenIdx > delIdx) d.linkedForbiddenIdx -= 1;
+          });
+          recordProjectVersion(proj, "금지선 삭제", `금지 ${delIdx + 1} 삭제 · 남은 ${proj.forbidden.length}건`);
           saveState(next);
-          showToast(`${dec.id} 상태 → ${STATUS_META[newStatus].label}`);
+          ui.selectedNodeId = null;
+          showToast("금지선을 삭제했습니다.");
           renderApp();
         });
       });
 
-      document.querySelectorAll("[data-quick-sim-run]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const p = getActiveProject();
-          const q = (p.quickProposals || [])[Number(btn.dataset.quickSimRun)];
-          if (q) {
-            ui.simForm.title = q.title;
-            ui.simForm.proposer = q.proposer;
-            ui.simForm.rawText = q.rawText;
-            ui.simForm.error = "";
-            ui.simDraft = null;
-          }
-          navigate("simulate");
-        });
-      });
-
       document.querySelectorAll("[data-graph-node]").forEach((el) => {
-        el.addEventListener("click", () => { ui.selectedNodeId = el.dataset.graphNode; renderApp(); });
-      });
-
-      document.querySelectorAll("[data-jump-edit-dec]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          ui.decisionsFilter = { status: "all", schema: "all", query: "" };
-          ui.editingDecisionId = btn.dataset.jumpEditDec;
-          navigate("decisions");
+        el.addEventListener("click", () => {
+          const nid = el.dataset.graphNode;
+          ui.selectedNodeId = ui.selectedNodeId === nid ? null : nid;
+          renderApp();
         });
       });
 
-      document.querySelectorAll("[data-open-brief]").forEach((btn) => {
+      document.querySelectorAll("[data-restore-ver]").forEach((btn) => {
         btn.addEventListener("click", () => {
-          const p = getActiveProject();
-          const d = p.decisions.find((x) => x.id === btn.dataset.openBrief);
-          if (d) openDecisionBriefModal(p, d, btn.dataset.briefTab || "human");
+          const ver = btn.dataset.restoreVer;
+          const next = clone(state);
+          const proj = next.projects.find((x) => x.id === next.activeProjectId);
+          if (!proj) return;
+          ensureProjectVersions(proj);
+          const entry = proj.versions.find((v) => v.ver === ver);
+          if (!entry || !entry.snapshot) return;
+
+          const snap = clone(entry.snapshot);
+          proj.name = snap.name;
+          proj.stage = snap.stage;
+          proj.goal = snap.goal;
+          proj.principles = snap.principles || [];
+          proj.forbidden = snap.forbidden || [];
+          proj.dbSchemaText = snap.dbSchemaText || proj.dbSchemaText;
+          proj.aiSpec = snap.aiSpec || proj.aiSpec;
+          proj.decisions = snap.decisions || [];
+
+          recordProjectVersion(proj, `${ver} 내용으로 되돌림`, `기준 · 결정 ${(proj.decisions || []).length}건 복원`);
+          saveState(next);
+          ui.selectedNodeId = null;
+          ui.editingDecisionId = null;
+          showToast(`${ver} 시점 내용으로 되돌렸습니다.`);
+          renderApp();
         });
       });
     }
@@ -2022,82 +2127,102 @@
       document.querySelectorAll("[data-dec-filter]").forEach((b) => {
         b.addEventListener("click", () => { ui.decisionsFilter.status = b.dataset.decFilter; renderApp(); });
       });
-      document.getElementById("decSchemaFilter")?.addEventListener("change", (e) => { ui.decisionsFilter.schema = e.target.value; renderApp(); });
       document.getElementById("decQueryFilter")?.addEventListener("input", (e) => {
         ui.decisionsFilter.query = e.target.value;
-        const pos = e.target.selectionStart;
-        renderApp();
-        const el = document.getElementById("decQueryFilter");
-        if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+        const container = document.getElementById("decisionsListContainer");
+        if (container) {
+          container.innerHTML = renderDecisionsListHtml(filterDecisions(p));
+          bindDecisionListEvents(p);
+        }
       });
-      document.getElementById("resetDecFiltersBtn")?.addEventListener("click", () => {
-        ui.decisionsFilter = { status: "all", schema: "all", query: "" };
-        renderApp();
-      });
-
-      document.querySelectorAll("[data-toggle-edit-dec]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const id = btn.dataset.toggleEditDec;
-          ui.editingDecisionId = ui.editingDecisionId === id ? null : id;
-          renderApp();
-        });
-      });
-
-      document.querySelectorAll(".dec-status-sel").forEach((s) => {
-        s.addEventListener("change", () => {
-          document.getElementById(`defWrap_${s.dataset.decId}`)?.classList.toggle("hidden", s.value !== "deferred");
-        });
-      });
-
-      document.querySelectorAll("[data-open-brief]").forEach((b) => {
-        b.addEventListener("click", () => {
-          const dc = p.decisions.find((x) => x.id === b.dataset.openBrief);
-          if (dc) openDecisionBriefModal(p, dc, b.dataset.briefTab || "human");
-        });
-      });
-
-      document.querySelectorAll("[data-save-dec]").forEach((b) => {
-        b.addEventListener("click", () => {
-          const id = b.dataset.saveDec;
-          const next = clone(state);
-          const pr = next.projects.find((x) => x.id === next.activeProjectId);
-          const dc = pr?.decisions.find((x) => x.id === id);
-          if (!dc) return;
-
-          const newTitle = document.getElementById(`title_${id}`).value.trim();
-          const newSt = document.getElementById(`st_${id}`).value;
-          const newSc = document.getElementById(`sc_${id}`).value;
-          const rsn = document.getElementById(`rsn_${id}`).value.trim();
-          const defTime = document.getElementById(`def_${id}`)?.value || "";
-
-          if (newTitle) dc.title = newTitle;
-          dc.status = newSt;
-          dc.schemaChange = newSc;
-          dc.decisionReason = !rsn && (newSt === "deferred" || newSt === "approved") ? dc.summary : rsn;
-          dc.deferTiming = newSt === "deferred" ? defTime : "";
-          dc.updatedAt = formatNow();
-
-          saveState(next);
-          ui.editingDecisionId = null;
-          renderApp();
-          showToast(`${id} 수정 사항이 저장되었습니다.`);
-        });
-      });
-
-      document.querySelectorAll("[data-delete-dec]").forEach((b) => {
-        b.addEventListener("click", () => {
-          const id = b.dataset.deleteDec;
-          if (!window.confirm(`${id} 결정을 삭제할까요?`)) return;
-          const next = clone(state);
-          const pr = next.projects.find((x) => x.id === next.activeProjectId);
-          if (pr) pr.decisions = pr.decisions.filter((x) => x.id !== id);
-          saveState(next);
-          ui.editingDecisionId = null;
-          renderApp();
-          showToast(`${id} 결정을 삭제했습니다.`, "warn");
-        });
-      });
+      bindDecisionListEvents(p);
     }
+  }
+
+  function bindDecisionListEvents(p) {
+    document.getElementById("resetDecFiltersBtn")?.addEventListener("click", () => {
+      ui.decisionsFilter = { status: "all", schema: "all", query: "" };
+      renderApp();
+    });
+
+    document.querySelectorAll("[data-toggle-edit-dec]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const id = btn.dataset.toggleEditDec;
+        ui.editingDecisionId = ui.editingDecisionId === id ? null : id;
+        const container = document.getElementById("decisionsListContainer");
+        if (container) {
+          container.innerHTML = renderDecisionsListHtml(filterDecisions(p));
+          bindDecisionListEvents(p);
+        } else renderApp();
+      });
+    });
+
+    document.querySelectorAll(".dec-status-sel").forEach((s) => {
+      s.addEventListener("change", () => {
+        document.getElementById(`defWrap_${s.dataset.decId}`)?.classList.toggle("hidden", s.value !== "deferred");
+      });
+    });
+
+    document.querySelectorAll(".dec-defer-sel").forEach((s) => {
+      s.addEventListener("change", () => {
+        document.getElementById(`defCustomWrap_${s.dataset.decId}`)?.classList.toggle("hidden", s.value !== "__custom__");
+      });
+    });
+
+    document.querySelectorAll("[data-open-brief]").forEach((b) => {
+      b.addEventListener("click", () => {
+        const dc = p.decisions.find((x) => x.id === b.dataset.openBrief);
+        if (dc) openDecisionBriefModal(p, dc, b.dataset.briefTab || "human");
+      });
+    });
+
+    document.querySelectorAll("[data-save-dec]").forEach((b) => {
+      b.addEventListener("click", () => {
+        const id = b.dataset.saveDec;
+        const next = clone(state);
+        const pr = next.projects.find((x) => x.id === next.activeProjectId);
+        const dc = pr?.decisions.find((x) => x.id === id);
+        if (!dc) return;
+
+        const newTitle = document.getElementById(`title_${id}`).value.trim();
+        const newSt = document.getElementById(`st_${id}`).value;
+        const newSc = document.getElementById(`sc_${id}`).value;
+        const rsn = document.getElementById(`rsn_${id}`).value.trim();
+        const defSel = document.getElementById(`def_${id}`)?.value || "";
+        const defCustom = document.getElementById(`defCustom_${id}`)?.value || "";
+        const defTime = resolveDeferTiming(defSel, defCustom);
+
+        if (newTitle) dc.title = newTitle;
+        dc.status = newSt;
+        dc.schemaChange = newSc;
+        dc.decisionReason = !rsn && (newSt === "deferred" || newSt === "approved") ? dc.summary : rsn;
+        dc.deferTiming = newSt === "deferred" ? defTime : "";
+        dc.updatedAt = formatNow();
+        recordProjectVersion(pr, `결정 수정 (${id})`, `${STATUS_META[newSt].label} · ${truncate(dc.title, 28)}`);
+
+        saveState(next);
+        ui.editingDecisionId = null;
+        renderApp();
+        showToast(`${id} 수정 사항이 저장되었습니다.`);
+      });
+    });
+
+    document.querySelectorAll("[data-delete-dec]").forEach((b) => {
+      b.addEventListener("click", () => {
+        const id = b.dataset.deleteDec;
+        if (!window.confirm(`${id} 결정을 삭제할까요?`)) return;
+        const next = clone(state);
+        const pr = next.projects.find((x) => x.id === next.activeProjectId);
+        if (pr) {
+          pr.decisions = pr.decisions.filter((x) => x.id !== id);
+          recordProjectVersion(pr, `결정 삭제 (${id})`, "결정 목록에서 삭제됨");
+        }
+        saveState(next);
+        ui.editingDecisionId = null;
+        renderApp();
+        showToast(`${id} 결정을 삭제했습니다.`, "warn");
+      });
+    });
   }
 
   function bindSimDraftEvents(project) {
@@ -2116,14 +2241,6 @@
     document.getElementById("clearLeversBtn")?.addEventListener("click", () => {
       draft.activeLevers = []; draft.manualSchemaOverride = null; renderApp();
     });
-    document.querySelectorAll("[data-apply-cross-levers]").forEach((b) => {
-      b.addEventListener("click", () => {
-        draft.activeLevers = Array.from(new Set(b.dataset.applyCrossLevers.split(",").filter(Boolean)));
-        draft.manualSchemaOverride = null;
-        renderApp();
-        showToast("유사 사례의 타협 스위치를 적용했습니다.");
-      });
-    });
     document.getElementById("simSaveStatus")?.addEventListener("change", (e) => {
       draft.saveStatus = e.target.value;
       document.getElementById("simDeferTimingWrap")?.classList.toggle("hidden", draft.saveStatus !== "deferred");
@@ -2131,7 +2248,15 @@
     document.getElementById("simSchemaOverride")?.addEventListener("change", (e) => {
       draft.manualSchemaOverride = e.target.value; renderApp();
     });
-    document.getElementById("simDeferTiming")?.addEventListener("change", (e) => { draft.deferTiming = e.target.value; });
+    document.getElementById("simDeferTiming")?.addEventListener("change", (e) => {
+      draft.deferTimingSelect = e.target.value;
+      document.getElementById("simDeferTimingCustomWrap")?.classList.toggle("hidden", draft.deferTimingSelect !== "__custom__");
+      draft.deferTiming = resolveDeferTiming(draft.deferTimingSelect, draft.deferTimingCustom);
+    });
+    document.getElementById("simDeferTimingCustom")?.addEventListener("input", (e) => {
+      draft.deferTimingCustom = e.target.value;
+      draft.deferTiming = resolveDeferTiming(draft.deferTimingSelect, draft.deferTimingCustom);
+    });
     document.getElementById("simDecisionReason")?.addEventListener("input", (e) => { draft.decisionReason = e.target.value; });
 
     document.getElementById("previewDraftBriefBtn")?.addEventListener("click", () => {
@@ -2144,7 +2269,7 @@
           affectedAi: outcome.affectedAiFinal, baseScores: draft.baseScores, finalScores: outcome.scores,
           levers: [...draft.activeLevers], summary: outcome.summary,
           decisionReason: draft.decisionReason.trim() || outcome.summary,
-          deferTiming: draft.saveStatus === "deferred" ? draft.deferTiming : ""
+          deferTiming: draft.saveStatus === "deferred" ? resolveDeferTiming(draft.deferTimingSelect, draft.deferTimingCustom) : ""
         },
         "human"
       );
@@ -2167,11 +2292,12 @@
         affectedDb: outcome.affectedDbFinal, affectedAi: outcome.affectedAiFinal,
         baseScores: draft.baseScores, finalScores: outcome.scores, levers: [...draft.activeLevers],
         summary: outcome.summary, decisionReason: draft.decisionReason.trim() || outcome.summary,
-        deferTiming: draft.saveStatus === "deferred" ? draft.deferTiming : "",
+        deferTiming: draft.saveStatus === "deferred" ? resolveDeferTiming(draft.deferTimingSelect, draft.deferTimingCustom) : "",
         linkedPrincipleIdx: firstP ? firstP.idx : 0, linkedForbiddenIdx: firstF ? firstF.idx : -1,
         keywords: extractKeywords(`${draft.title} ${draft.rawText}`)
       });
       next.nextDecisionSeq += 1;
+      recordProjectVersion(target, `결정 등록 (${newId})`, truncate(draft.title, 34));
       saveState(next);
 
       ui.simDraft = null; ui.simForm.title = ""; ui.simForm.proposer = ""; ui.simForm.rawText = ""; ui.simSubmitting = false;
@@ -2207,7 +2333,10 @@
     const errEl = document.getElementById("pmFormError");
     if (errEl) { errEl.classList.add("hidden"); errEl.textContent = ""; }
 
+    const dbAiRow = document.getElementById("pmDbAiRow");
+
     modeTabs?.classList.toggle("hidden", isEdit);
+    dbAiRow?.classList.toggle("hidden", isEdit);
     if (isEdit) {
       quickBox?.classList.add("hidden");
       readmeBox?.classList.add("hidden");
@@ -2229,12 +2358,19 @@
     if (toggleBtn) toggleBtn.textContent = showStruct ? "상세 기준 접기" : "상세 기준 보기/수정";
   }
 
+  const formatNumberedLines = (arr) => (arr || []).map((s, i) => `${i + 1}. ${s}`).join("\n");
+  const parseNumberedLines = (raw) =>
+    String(raw || "")
+      .split(/\r?\n/)
+      .map((s) => s.trim().replace(/^\d+\.\s*/, "").trim())
+      .filter(Boolean);
+
   function applyDraftToModalFields(draft) {
     if (draft.name) document.getElementById("pmName").value = draft.name;
     if (draft.stage) document.getElementById("pmStage").value = draft.stage;
     document.getElementById("pmGoal").value = draft.goal || "";
-    document.getElementById("pmPrinciples").value = (draft.principles || []).join("\n");
-    document.getElementById("pmForbidden").value = (draft.forbidden || []).join("\n");
+    document.getElementById("pmPrinciples").value = formatNumberedLines(draft.principles);
+    document.getElementById("pmForbidden").value = formatNumberedLines(draft.forbidden);
     document.getElementById("pmDb").value = draft.dbSchemaText || "";
     document.getElementById("pmAi").value = draft.aiSpec || "";
     const statusText = document.getElementById("pmDraftStatusText");
@@ -2253,8 +2389,8 @@
       document.getElementById("pmName").value = p.name;
       document.getElementById("pmStage").value = p.stage;
       document.getElementById("pmGoal").value = p.goal;
-      document.getElementById("pmPrinciples").value = (p.principles || []).join("\n");
-      document.getElementById("pmForbidden").value = (p.forbidden || []).join("\n");
+      document.getElementById("pmPrinciples").value = formatNumberedLines(p.principles);
+      document.getElementById("pmForbidden").value = formatNumberedLines(p.forbidden);
       document.getElementById("pmDb").value = p.dbSchemaText;
       document.getElementById("pmAi").value = p.aiSpec;
       ui.pmDetailsOpen = true;
@@ -2276,14 +2412,6 @@
 
   function closeProjectModal() {
     document.getElementById("projectModal").classList.add("hidden");
-  }
-
-  function resetAllToSample() {
-    saveState(createInitialState());
-    ui.selectedNodeId = null; ui.simDraft = null; ui.editingDecisionId = null;
-    ui.decisionsFilter = { status: "all", schema: "all", query: "" };
-    showToast("기본 샘플 데이터로 초기화했습니다.");
-    renderApp();
   }
 
   function copyText(text, msg) {
@@ -2323,8 +2451,6 @@
     updateStorageUI();
 
     document.getElementById("projectSwitcher")?.addEventListener("change", (e) => switchActiveProject(e.target.value));
-    document.getElementById("openNewProjectBtn")?.addEventListener("click", () => openProjectModal("create"));
-    document.getElementById("mobileNewProjectBtn")?.addEventListener("click", () => openProjectModal("create"));
     document.getElementById("closeProjModalBtn")?.addEventListener("click", closeProjectModal);
     document.getElementById("closeProjModalBtn2")?.addEventListener("click", closeProjectModal);
     document.getElementById("projectModal")?.addEventListener("click", (e) => { if (e.target.id === "projectModal") closeProjectModal(); });
@@ -2435,8 +2561,8 @@
       }
 
       const stage = document.getElementById("pmStage").value.trim() || "AI+DB 프로젝트";
-      const principles = document.getElementById("pmPrinciples").value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-      const forbidden = document.getElementById("pmForbidden").value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+      const principles = parseNumberedLines(document.getElementById("pmPrinciples").value);
+      const forbidden = parseNumberedLines(document.getElementById("pmForbidden").value);
       const db = document.getElementById("pmDb").value.trim() || "Items(id, title, created_at)";
       const ai = document.getElementById("pmAi").value.trim() || "입력 { query } → 출력 JSON { result, reason }";
 
@@ -2448,9 +2574,12 @@
           p.stage = stage;
           p.goal = goal;
           p.principles = principles.length ? principles : ["근거 없는 AI 결과 단독 노출 금지"];
-          p.forbidden = forbidden.length ? forbidden : ["사용자 확인 없는 자동 저장 금지"];
-          p.dbSchemaText = db;
-          p.aiSpec = ai;
+          p.forbidden = forbidden;
+          recordProjectVersion(
+            p,
+            "기준 · 금지선 수정",
+            `원칙 ${p.principles.length} · 금지선 ${p.forbidden.length} · 목표: ${truncate(goal, 26)}`
+          );
         }
         saveState(next);
         closeProjectModal();
@@ -2468,6 +2597,8 @@
           decisions: []
         };
         createdProj.quickProposals = generateTopicQuickProposals(createdProj);
+        ensureProjectVersions(createdProj);
+        createdProj.versions[0].action = "새 프로젝트 생성";
         next.projects.push(createdProj);
         next.nextProjectSeq = seq + 1;
         next.activeProjectId = newId;
@@ -2479,8 +2610,6 @@
         navigate("project");
       }
     });
-
-    document.getElementById("resetSampleTopBtn")?.addEventListener("click", resetAllToSample);
 
     document.getElementById("closeBriefModalBtn")?.addEventListener("click", closeBriefModal);
     document.getElementById("closeBriefModalBtn2")?.addEventListener("click", closeBriefModal);

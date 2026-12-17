@@ -24,7 +24,7 @@
           </div>
           <div>
             <h1 class="start-title">C-Log</h1>
-            <p class="start-subtitle">기획자 프로젝트 서랍 · 기능 변경 검토</p>
+            <p class="start-subtitle">프로젝트 서랍</p>
           </div>
         </div>
       </header>
@@ -105,19 +105,9 @@
           </div>
           <span class="brand-name">C-Log</span>
         </a>
-        <button type="button" class="mobile-add-proj" id="mobileNewProjectBtn">+ 새 프로젝트</button>
       </div>
 
-      <!-- 프로젝트 선택기 -->
-      <div class="project-switcher-box">
-        <div class="switcher-head">
-          <span class="switcher-label">선택된 프로젝트</span>
-          <button type="button" class="switcher-add-btn" id="openNewProjectBtn">+ 추가</button>
-        </div>
-        <select id="projectSwitcher" class="project-select" aria-label="프로젝트 선택"></select>
-      </div>
-
-      <!-- 직관적인 4개 메뉴 (불필요한 배지 제거) -->
+      <!-- 직관적인 4개 메뉴 -->
       <nav class="sidebar-nav" id="mainNav">
         <a href="#intro" class="nav-item" data-route="intro">
           <span class="nav-icon" aria-hidden="true">
@@ -158,13 +148,11 @@
       <header class="topbar">
         <div class="breadcrumb">
           <span class="project-dot" id="topbarProjectDot"></span>
-          <span id="topbarProjectName">프로젝트</span>
-          <span class="sep">/</span>
-          <strong id="breadcrumbCurrent">시작 안내</strong>
+          <select id="projectSwitcher" class="topbar-project-select" aria-label="프로젝트 선택"></select>
+          <span class="sep" id="topbarBreadSep">/</span>
+          <strong id="breadcrumbCurrent">프로젝트 서랍</strong>
         </div>
-        <div class="topbar-right">
-          <button type="button" class="btn btn-ghost btn-sm" id="resetSampleTopBtn">샘플 초기화</button>
-        </div>
+        <div class="topbar-right"></div>
       </header>
 
       <!-- 얇은 3단계 작업 흐름 바 -->
@@ -288,15 +276,15 @@
           </div>
           <div class="form-row-2">
             <div class="field">
-              <label for="pmPrinciples">기획 원칙 (줄바꿈 구분)</label>
-              <textarea id="pmPrinciples" class="textarea" rows="3"></textarea>
+              <label for="pmPrinciples">기획 원칙</label>
+              <textarea id="pmPrinciples" class="textarea" rows="6"></textarea>
             </div>
             <div class="field">
-              <label for="pmForbidden">금지선 (줄바꿈 구분)</label>
-              <textarea id="pmForbidden" class="textarea" rows="3"></textarea>
+              <label for="pmForbidden">금지선</label>
+              <textarea id="pmForbidden" class="textarea" rows="6"></textarea>
             </div>
           </div>
-          <div class="form-row-2">
+          <div class="form-row-2" id="pmDbAiRow">
             <div class="field">
               <label for="pmDb">DB 테이블 기준</label>
               <textarea id="pmDb" class="textarea" rows="3" style="font-family:ui-monospace,monospace;font-size:12px;"></textarea>
